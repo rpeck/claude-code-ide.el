@@ -2398,7 +2398,10 @@ makes the second submit a duplicate."
   "The method question: RET and f fork, n starts a new conversation.
 Any other key is refused, and the question asks again."
   (dolist (case '(("\r" fork) ("f" fork) ("n" fresh) ("xzn" fresh) ("x\r" fork)))
-    (let ((unread-command-events (listify-key-sequence (car case))))
+    ;; Emacs 31 reads the choice through the minibuffer, which ignores
+    ;; `unread-command-events' in batch Emacs; read-key takes them
+    (let ((unread-command-events (listify-key-sequence (car case)))
+          (read-char-choice-use-read-key t))
       (should (eq (claude-code-ide-handover--read-method 'claude) (nth 1 case)))
       (should-not unread-command-events))))
 
