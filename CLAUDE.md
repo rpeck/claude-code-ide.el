@@ -44,6 +44,7 @@ This package integrates coding-agent CLIs with Emacs via the Model Context Proto
 - `tests/claude-code-ide-codex-tests.el` - Codex provider tests; process tests run small shell scripts in place of `codex`
 - `tests/claude-code-ide-codex-events-tests.el` - Codex status, status buffer columns, status snapshot, and shared status file helper tests
 - `tests/claude-code-ide-mcp-routing-tests.el` - MCP routing tests: secrets, request checks, descriptor context, the one active buffer tracker, coordinator scope, get_capabilities
+- `tests/claude-code-ide-mcp-http-server-tests.el` - HTTP transport tests: a reply to a client that closed its connection is dropped without an error
 - `tests/claude-code-ide-control-tests.el` - Control operation, inbox, and coordinator tool tests
 - `tests/claude-code-ide-handover-tests.el` - Handover tests: stages, preflight, quiescing and the inbox hold, strays, the delivery watch, recovery at each stage and its claims, two writers, the inbox move, the chain, the version 4 registry file, control states, approvals, the status key, a real review process, other sessions in the worktree, the status hook, the launch refusal, and the batch
 - `tests/claude-code-ide-mailbox-tests.el` - Mailbox tests: the mode and its tools, approvals, the sender, the target checks, the frame and the clean text, delivery, duplicates across handovers, and the limits; it uses the fixture of the handover tests

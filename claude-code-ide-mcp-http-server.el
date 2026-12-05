@@ -947,13 +947,46 @@ Returns a list of arguments in the correct order."
                result "\n"))
    (t (format "%s" result))))
 
+(defun claude-code-ide-mcp-http-server--write-reply (process write)
+  "Call WRITE, a function that writes a reply on PROCESS.
+Return t when the reply went out, and nil when the client had
+closed the connection.
+
+A client can close its connection at any time, for example after a
+probe that it no longer needs.  A write to a closed connection is
+then a normal event: it goes to the debug log, and no error leaves
+the process filter.  Emacs closes PROCESS when a write finds the
+connection closed, so an error is hidden only when PROCESS is dead
+after it.  An error on a live connection still signals.  Only a
+process can be closed: any other PROCESS, such as a stand-in of a
+test, counts as open."
+  (let ((closed-p (lambda () (and (processp process) (not (process-live-p process))))))
+    (if (funcall closed-p)
+        (progn
+          (claude-code-ide-debug "MCP reply not sent: the client closed the connection")
+          nil)
+      (condition-case err
+          (progn (funcall write) t)
+        (error
+         (if (not (funcall closed-p))
+             (signal (car err) (cdr err))
+           (claude-code-ide-debug "MCP reply not sent: the client closed the connection: %s"
+                                  (error-message-string err))
+           nil))))))
+
 (defun claude-code-ide-mcp-http-server--send-json-response (request status body)
-  "Send JSON response to REQUEST with STATUS and BODY."
+  "Send JSON response to REQUEST with STATUS and BODY.
+The JSON text is made before the write, so a bad BODY still signals.
+A client that closed the connection gets no reply; see
+`claude-code-ide-mcp-http-server--write-reply'."
   (with-slots (process) request
     ;; No CORS header: a web page must not read the replies
-    (let ((headers (list (cons "Content-Type" "application/json"))))
-      (apply #'ws-response-header process status headers)
-      (ws-send process (json-encode body))
+    (let ((headers (list (cons "Content-Type" "application/json")))
+          (text (json-encode body)))
+      (claude-code-ide-mcp-http-server--write-reply
+       process (lambda ()
+                 (apply #'ws-response-header process status headers)
+                 (ws-send process text)))
       ;; Close the connection after sending response
       (throw 'close-connection nil))))
 
@@ -963,8 +996,10 @@ The MCP Streamable HTTP transport requires this reply.  A client
 such as Codex drops the connection when a notification gets a 200
 reply with a content type."
   (with-slots (process) request
-    (ws-response-header process 202
-                        (cons "Content-Length" "0"))
+    (claude-code-ide-mcp-http-server--write-reply
+     process (lambda ()
+               (ws-response-header process 202
+                                   (cons "Content-Length" "0"))))
     ;; Close the connection
     (throw 'close-connection nil)))
 
