@@ -516,7 +516,7 @@ A retry cannot help, so the run needs a person; nothing is saved."
           (claude-code-ide-handover--run-status run) 'needs-user
           (claude-code-ide-handover--run-reason run) 'registry-entry-missing
           (claude-code-ide-handover--run-message run) text)
-    (message "Handover %s needs you: %s" (claude-code-ide-handover--run-id run) text)
+    (claude-code-ide-handover--message-needs-user run)
     (claude-code-ide-handover--run-status-functions run)))
 
 (defun claude-code-ide-handover--save (run &optional drop)
@@ -673,21 +673,33 @@ registry (for example of an Emacs that crashed) count."
                 (append (hash-table-values claude-code-ide-handover--runs)
                         (claude-code-ide-handover--registry-runs)))))
 
+(defun claude-code-ide-handover--held-data (run)
+  "Return (HANDOVER-ID WORKTREE STAGE NOTE) for the working tree that RUN holds.
+NOTE tells how to resolve a RUN that waits for a person or whose Emacs
+ended; else it is nil (RUN ends by itself, in this or another Emacs)."
+  (list (claude-code-ide-handover--run-id run)
+        (claude-code-ide-handover--directory-key (or (claude-code-ide-handover--run-worktree run)
+                                                     (claude-code-ide-handover--run-directory run)))
+        (claude-code-ide-handover--run-stage run)
+        (cond
+         ((eq (claude-code-ide-handover--run-status run) 'needs-user)
+          (concat "It " (claude-code-ide-handover--resolve-hint run)))
+         ((and (not (gethash (claude-code-ide-handover--run-id run) claude-code-ide-handover--runs))
+               (null (claude-code-ide-handover--run-owner run)))
+          "Its Emacs ended; M-x claude-code-ide-handover-resolve takes it over"))))
+
 (defun claude-code-ide-handover--held-message (run)
   "Return the text for the working tree that the unfinished RUN holds."
-  (claude-code-ide-control-held-message
-   (claude-code-ide-handover--run-id run)
-   (claude-code-ide-handover--directory-key (or (claude-code-ide-handover--run-worktree run)
-                                                (claude-code-ide-handover--run-directory run)))
-   (claude-code-ide-handover--run-stage run)))
+  (apply #'claude-code-ide-control-held-message (claude-code-ide-handover--held-data run)))
 
 (defun claude-code-ide-handover--guard-start (start &rest args)
   "Refuse a start in a working tree that a handover holds, then call START.
 START is `claude-code-ide--start-session', and ARGS its arguments; the
 third one is the start spec, or nil.  Only the start of the handover's
 own target, in `claude-code-ide-handover--allowed', goes through: one
-writer for each working tree.  Another start signals
-`claude-code-ide-worktree-held', a `user-error'."
+writer for each working tree.  Another start signals a `user-error'
+with the text, or, in `claude-code-ide-control--start', the
+`claude-code-ide-worktree-held' error with the data of the run."
   (let* ((spec (nth 2 args))
          (directory (ignore-errors
                       (if spec
@@ -696,10 +708,9 @@ writer for each working tree.  Another start signals
          (run (and directory (claude-code-ide-handover--holding-run directory))))
     (when (and run (not (equal claude-code-ide-handover--allowed
                                (claude-code-ide-handover--run-id run))))
-      (signal 'claude-code-ide-worktree-held
-              (list (claude-code-ide-handover--run-id run)
-                    (claude-code-ide-handover--directory-key directory)
-                    (claude-code-ide-handover--run-stage run))))
+      (if claude-code-ide-control--structured-held-error
+          (signal 'claude-code-ide-worktree-held (claude-code-ide-handover--held-data run))
+        (user-error "%s" (claude-code-ide-handover--held-message run))))
     (apply start args)))
 
 (advice-add 'claude-code-ide--start-session :around #'claude-code-ide-handover--guard-start)
@@ -2240,8 +2251,18 @@ coordinator sees the status `needs-user', and Emacs shows a message."
   (claude-code-ide-handover--run-status-functions run)
   (if (claude-code-ide-handover--run-interactive run)
       (run-at-time 0 nil #'claude-code-ide-handover--ask run)
-    (message "Handover %s needs you: %s.  M-x claude-code-ide-handover-resolve"
-             (claude-code-ide-handover--run-id run) text)))
+    (claude-code-ide-handover--message-needs-user run)))
+
+(defun claude-code-ide-handover--message-needs-user (run)
+  "Show that RUN needs a person, and how to answer."
+  (message "Handover %s %s" (claude-code-ide-handover--run-id run)
+           (claude-code-ide-handover--resolve-hint run)))
+
+(defun claude-code-ide-handover--resolve-hint (run)
+  "Return the text that says why RUN needs a person, and how to answer."
+  (format "needs you (%s): %s.  M-x claude-code-ide-handover-resolve"
+          (claude-code-ide-handover--run-reason run)
+          (claude-code-ide-handover--run-message run)))
 
 (defun claude-code-ide-handover--choices (run)
   "Return the choices of a person for RUN, as (KEY ACTION DESCRIPTION).
@@ -2298,36 +2319,52 @@ A stray in UNKNOWN gets the note \"owner unknown\"."
              strays "\n"))
 
 (defun claude-code-ide-handover--ask (run)
-  "Ask the person what to do with RUN, which needs a person."
+  "Ask the person what to do with RUN, which needs a person.
+When the question fails or the person quits it, RUN stays as it is,
+and a message tells how to answer later; nothing asks again."
   (when (eq (claude-code-ide-handover--run-status run) 'needs-user)
     (let* ((choices (claude-code-ide-handover--choices run))
            (strays (claude-code-ide-handover--run-strays run))
-           (answer (read-multiple-choice
-                    (format "Handover %s: %s%s\nWhat now? "
-                            (claude-code-ide-handover--run-id run)
-                            (claude-code-ide-handover--run-message run)
-                            (cond
-                             (strays
-                              (concat ":\n" (claude-code-ide-handover--describe-strays
-                                             strays (claude-code-ide-handover--unknown-strays run strays))))
-                             ((eq (claude-code-ide-handover--run-reason run) 'unsent-draft)
-                              (concat (if (claude-code-ide-handover--run-draft-maybe run)
-                                          "\nThe raw text of the input box (maybe a draft):\n"
-                                        "\nThe unsent prompt:\n")
-                                      (mapconcat (lambda (line) (concat "  " line))
-                                                 (split-string (or (claude-code-ide-handover--run-draft run) "")
-                                                               "\n")
-                                                 "\n")
-                                      (if-let* ((note (claude-code-ide-handover--draft-note
-                                                       (claude-code-ide-handover--run-draft-context run))))
-                                          (concat "\n  " note)
-                                        "")))
-                             (t "")))
-                    (mapcar (lambda (choice)
-                              (list (nth 0 choice) (symbol-name (nth 1 choice)) (nth 2 choice)))
-                            choices))))
-      (claude-code-ide-handover-resolve (claude-code-ide-handover--run-id run)
-                                        (nth 1 (assq (car answer) choices))))))
+           (answer
+            (condition-case err
+                ;; Emacs 31 reads in the minibuffer, which sets the buffer of the call
+                ;; again at the answer: the buffer must outlive the question
+                (with-temp-buffer
+                  (read-multiple-choice
+                   (format "Handover %s: %s%s\nWhat now? "
+                           (claude-code-ide-handover--run-id run)
+                           (claude-code-ide-handover--run-message run)
+                           (cond
+                            (strays
+                             (concat ":\n" (claude-code-ide-handover--describe-strays
+                                            strays (claude-code-ide-handover--unknown-strays run strays))))
+                            ((eq (claude-code-ide-handover--run-reason run) 'unsent-draft)
+                             (concat (if (claude-code-ide-handover--run-draft-maybe run)
+                                         "\nThe raw text of the input box (maybe a draft):\n"
+                                       "\nThe unsent prompt:\n")
+                                     (mapconcat (lambda (line) (concat "  " line))
+                                                (split-string (or (claude-code-ide-handover--run-draft run) "")
+                                                              "\n")
+                                                "\n")
+                                     (if-let* ((note (claude-code-ide-handover--draft-note
+                                                      (claude-code-ide-handover--run-draft-context run))))
+                                         (concat "\n  " note)
+                                       "")))
+                            (t "")))
+                   (mapcar (lambda (choice)
+                             (list (nth 0 choice) (symbol-name (nth 1 choice)) (nth 2 choice)))
+                           choices)))
+              ((error quit)
+               (message "The question of handover %s %s; it still %s"
+                        (claude-code-ide-handover--run-id run)
+                        (if (memq 'quit (get (car err) 'error-conditions))
+                            "was closed"
+                          (format "failed (%s)" (error-message-string err)))
+                        (claude-code-ide-handover--resolve-hint run))
+               nil))))
+      (when answer
+        (claude-code-ide-handover-resolve (claude-code-ide-handover--run-id run)
+                                          (nth 1 (assq (car answer) choices)))))))
 
 (defun claude-code-ide-handover--stray-alive-p (stray)
   "Return non-nil when the process of STRAY is still the process of the scan.
@@ -2465,8 +2502,7 @@ Interactively, choose the handover and the action."
               (setf (claude-code-ide-handover--run-message run)
                     (format "The registry has no entry of the source, and the inbox of the source did not move to the target: %s.  Skip again after the move can work"
                             (error-message-string err)))
-              (message "Handover %s needs you: %s" (claude-code-ide-handover--run-id run)
-                       (claude-code-ide-handover--run-message run))))))
+              (claude-code-ide-handover--message-needs-user run)))))
         ('cancel
          (if (eq (claude-code-ide-handover--run-continuation run) 'cancel)
              ;; The person leaves the target process running

@@ -258,6 +258,8 @@ The user may have typed a prompt into the source without sending it. The stop wo
   - When no other writer runs in the worktree, every stray is of the source, and `end` signals all of them, as before.
 - A handover with strays, a source that survived SIGKILL (`source-did-not-stop`), a source that may still run (`source-pid-unknown`, `source-still-running`), or a failed scan (`scan-failed`) gets the status `needs-user`.
   - An interactive handover asks at once. It shows the process ID, the command, and the folder of each stray.
+  - The question runs from a timer (and from `M-x claude-code-ide-handover-resolve` without an action), in a temporary buffer. When the question reads in the minibuffer (Emacs 31, with `read-char-choice-use-read-key` nil), the answer sets the buffer of the call again; a kill of that buffer during the question (for example the terminal buffer of the source) made the answer fail with "Selecting deleted buffer" (#48).
+  - When the question fails, or the person quits it, the handover stays `needs-user`, as saved. Nothing asks again. A message names the handover, the reason, and `M-x claude-code-ide-handover-resolve`.
   - A coordinator sees `needs-user` in the status, and Emacs shows a message.
 - `M-x claude-code-ide-handover-resolve` answers. The choices:
 
@@ -308,7 +310,10 @@ The scan looks at each process whose working folder is inside the worktree. It f
 
 - While a handover is unfinished, Emacs refuses to start another instance in its worktree. Only the start of its own target goes through.
 - An unfinished handover in the registry, for example of an Emacs that crashed, holds the worktree too, until a recovery or a cancel ends it.
-- The check is an `:around` advice of `claude-code-ide--start-session` (`claude-code-ide-handover--guard-start`). It signals `claude-code-ide-worktree-held`, a child of `user-error`, with the data `(HANDOVER-ID WORKTREE STAGE)`. So an `M-x` start shows a plain error.
+- The check is an `:around` advice of `claude-code-ide--start-session` (`claude-code-ide-handover--guard-start`).
+  - In `claude-code-ide-control--start` (launch, resume), it signals `claude-code-ide-worktree-held`, a child of `user-error`, with the data `(HANDOVER-ID WORKTREE STAGE NOTE)`. The result is `handover-running` with `:handover-id`.
+  - Any other start (`M-x`) gets a `user-error` with the same text (`claude-code-ide-control-held-message`).
+  - The text tells how to go on. A handover that waits for a person adds its reason, its message and `M-x claude-code-ide-handover-resolve`. A handover of an Emacs that ended (in the registry only, with no owner that runs) adds that `M-x claude-code-ide-handover-resolve` takes it over. A handover that runs here or in another Emacs adds nothing: it ends by itself.
 - **Every start through `claude-code-ide-control--start`** (the control operations `launch` and `resume`) gives `(:status error :reason handover-running :instance-id ID :handover-id HANDOVER-ID :message TEXT)`, not `start-failed`. Nothing starts, and nothing waits: a coordinator polls `claude-code-ide-handover-status` with that ID, and launches again after the end.
 - The other instances of the worktree get no prompt from the handover: the hold is only for the source, the inbox moves only from the source to the target, and the continue prompt and the recovery pointer go only to the target. Their own inboxes work as usual during the handover.
 - The preflight refuses a handover while other instances or MCP sessions run in the worktree, unless `:allow-others` (this Emacs only) or `:force` is given.
