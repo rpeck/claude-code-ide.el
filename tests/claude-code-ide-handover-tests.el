@@ -604,6 +604,139 @@ BODY can use `worktree', the folder of a Git repository."
           (should (eq (plist-get (claude-code-ide-handover-status id) :status) 'cancelled))
           (should-not claude-code-ide-handover-tests--starts))))))
 
+(defun claude-code-ide-handover-tests--ask-fails (reader project)
+  "Start a handover of a person in PROJECT; its question calls READER.
+The source leaves a stray.  Return (ID MESSAGES): the handover ID and the messages.  The run must
+stay `needs-user', saved, with no new question and no timer."
+  (claude-code-ide-handover-tests--add project 'cci-test-a
+                                       (claude-code-ide-handover-tests--other project) 'idle)
+  (setq claude-code-ide-handover-tests--stop-result
+        '(:status strays :strays ((:pid 4444 :command "cci-test-watch" :cwd "/x/proj"
+                                        :reason worktree))))
+  (let ((messages nil) (questions 0) (resolved nil))
+    (cl-letf (((symbol-function 'read-multiple-choice)
+               (lambda (&rest _) (setq questions (1+ questions)) (funcall reader)))
+              ((symbol-function 'claude-code-ide-handover-resolve)
+               (lambda (&rest args) (push args resolved)))
+              ((symbol-function 'message)
+               (lambda (fmt &rest args) (push (apply #'format fmt args) messages))))
+      (let ((id (plist-get (claude-code-ide-handover-session project 'cci-test-b :interactive t)
+                           :handover-id)))
+        ;; No error leaves the question
+        (claude-code-ide-handover-tests--run-timers)
+        (should (= questions 1))
+        (should-not resolved)
+        (should-not claude-code-ide-handover-tests--timers)
+        (let ((status (claude-code-ide-handover-status id)))
+          (should (eq (plist-get status :status) 'needs-user))
+          (should (eq (plist-get status :reason) 'strays))
+          (should (eq (plist-get status :stage) 'source-stopped)))
+        (should (equal (alist-get 'status (claude-code-ide-handover-tests--record project))
+                       "needs-user"))
+        ;; One message names the handover, the reason and the command
+        (should (= (cl-count-if (lambda (m)
+                                  (and (string-match-p (regexp-quote id) m)
+                                       (string-match-p "needs you (strays)" m)
+                                       (string-match-p "M-x claude-code-ide-handover-resolve" m)))
+                                messages)
+                   1))
+        (list id messages)))))
+
+(ert-deftest claude-code-ide-test-handover-ask-reader-error ()
+  "A question that fails keeps the handover for an explicit resolve."
+  (claude-code-ide-handover-tests--with
+    (let* ((result (claude-code-ide-handover-tests--ask-fails
+                    (lambda () (error "Selecting deleted buffer")) "cci-test-src"))
+           (id (nth 0 result))
+           (signals nil))
+      (should (cl-some (lambda (m) (string-match-p "Selecting deleted buffer" m)) (nth 1 result)))
+      ;; The explicit resolve ends the stray, and the handover goes on
+      (cl-letf (((symbol-function 'signal-process)
+                 (lambda (pid signal) (push (list pid signal) signals) 0))
+                ((symbol-function 'claude-code-ide-handover--stray-alive-p) (lambda (_) t)))
+        (claude-code-ide-handover-resolve id 'end)
+        (claude-code-ide-handover-tests--run-timers))
+      (should (equal (reverse signals) '((4444 SIGTERM) (4444 SIGKILL))))
+      (should (eq (plist-get (claude-code-ide-handover-status id) :stage) 'target-started)))))
+
+(ert-deftest claude-code-ide-test-handover-ask-quit ()
+  "A question that the person quits keeps the handover; nothing asks again."
+  (claude-code-ide-handover-tests--with
+    (dolist (case '(("cci-test-q1" . quit) ("cci-test-q2" . minibuffer-quit)))
+      (let ((result (claude-code-ide-handover-tests--ask-fails
+                     (lambda () (signal (cdr case) nil)) (car case))))
+        (should (cl-some (lambda (m) (string-match-p "closed" m)) (nth 1 result)))))))
+
+(ert-deftest claude-code-ide-test-handover-ask-buffer-killed ()
+  "The question survives the kill of the buffer that was current when it came.
+On Emacs 31, `read-from-minibuffer' sets that buffer again at the answer."
+  (claude-code-ide-handover-tests--with
+    (claude-code-ide-handover-tests--add "cci-test-src" 'cci-test-a worktree 'idle)
+    (setq claude-code-ide-handover-tests--stop-result
+          '(:status strays :strays ((:pid 4444 :command "cci-test-watch" :cwd "/x/proj"
+                                          :reason worktree))))
+    (let ((victim (generate-new-buffer " cci-test-terminal"))
+          (reader-buffer nil))
+      (cl-letf (((symbol-function 'read-multiple-choice)
+                 (lambda (_prompt choices &rest _)
+                   (setq reader-buffer (current-buffer))
+                   (kill-buffer victim)
+                   (should (eq (current-buffer) reader-buffer))
+                   (should (buffer-live-p reader-buffer))
+                   (assq ?c choices))))
+        (let ((id (plist-get (claude-code-ide-handover-session "cci-test-src" 'cci-test-b
+                                                               :interactive t)
+                             :handover-id)))
+          (with-current-buffer victim (claude-code-ide-handover-tests--run-timers))
+          (should reader-buffer)
+          (should-not (eq reader-buffer victim))
+          (should (eq (plist-get (claude-code-ide-handover-status id) :status) 'cancelled)))))))
+
+(ert-deftest claude-code-ide-test-handover-held-start-guidance ()
+  "A start in a worktree that a waiting handover holds names the reason and the command."
+  (claude-code-ide-handover-tests--with
+    (cl-letf (((symbol-function 'claude-code-ide--start-session)
+               (lambda (&rest args)
+                 (apply #'claude-code-ide-handover--guard-start
+                        #'claude-code-ide-handover-tests--start args))))
+      (claude-code-ide-handover-tests--add "cci-test-src" 'cci-test-a worktree 'working)
+      (let* ((id (plist-get (claude-code-ide-handover-session "cci-test-src" 'cci-test-b)
+                            :handover-id))
+             (start (lambda ()
+                      (condition-case err
+                          (claude-code-ide--start-session
+                           nil nil (claude-code-ide-start-spec-create :directory worktree))
+                        (user-error err)))))
+        ;; A running handover: plain text, without a resolve hint
+        (let ((err (funcall start)))
+          (should (eq (car err) 'user-error))
+          (should (string-match-p (concat "Handover " (regexp-quote id) " holds the working tree")
+                                  (error-message-string err)))
+          (should-not (string-match-p "handover-resolve" (error-message-string err))))
+        ;; A running handover of the registry only (of an Emacs that ended): the command
+        (let ((run (gethash id claude-code-ide-handover--runs)))
+          (remhash id claude-code-ide-handover--runs)
+          (should (string-match-p "M-x claude-code-ide-handover-resolve takes it over"
+                                  (error-message-string (funcall start))))
+          (puthash id run claude-code-ide-handover--runs))
+        ;; A handover that waits for a person: the reason and the command
+        (setq claude-code-ide-handover-tests--stop-result
+              '(:status strays :strays ((:pid 4444 :command "cci-test-watch" :cwd "/x/proj"
+                                              :reason worktree))))
+        (claude-code-ide-handover-tests--set-state "cci-test-src" 'idle)
+        (claude-code-ide-handover-tests--run-timers)
+        (should (eq (plist-get (claude-code-ide-handover-status id) :reason) 'strays))
+        (let ((text (error-message-string (funcall start)))
+              (launch (claude-code-ide-control-launch :directory worktree :provider 'cci-test-a)))
+          (should (string-match-p (regexp-quote id) text))
+          (should (string-match-p "needs you (strays)" text))
+          (should (string-match-p "M-x claude-code-ide-handover-resolve" text))
+          ;; The same text in both paths
+          (should (equal (plist-get launch :message) text))
+          (should (eq (plist-get launch :reason) 'handover-running))
+          (should (equal (plist-get launch :handover-id) id)))
+        (should-not claude-code-ide-handover-tests--starts)))))
+
 (ert-deftest claude-code-ide-test-handover-source-survives ()
   "A source that survives SIGKILL, or a failed scan, needs a person."
   (claude-code-ide-handover-tests--with

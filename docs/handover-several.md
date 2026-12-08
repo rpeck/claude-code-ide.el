@@ -309,7 +309,7 @@ The batch lives in memory. A crash loses it. The person does these steps, in thi
 - One small change:
   - `claude-code-ide-control.el` defines `claude-code-ide-worktree-held`, a child of `user-error`, with the data `(HANDOVER-ID WORKTREE STAGE)`.
   - `claude-code-ide-handover--guard-start` signals it in place of its `user-error`.
-  - Changed in the implementation: the error message is "A handover holds the working tree; no other instance starts there until it ends". An `M-x` start shows it with the data, for example `...until it ends: "6e34...", "/x/app/", target-started`. `claude-code-ide-control--start` builds its own `:message` from the data.
+  - Changed in the implementation: the error message is "A handover holds the working tree; no other instance starts there until it ends". An `M-x` start shows it with the data, for example `...until it ends: "6e34...", "/x/app/", target-started`. `claude-code-ide-control--start` builds its own `:message` from the data. (Changed later by #48: an `M-x` start gets a `user-error` with the text; see handover.md, "One writer for each worktree".)
   - `claude-code-ide-control--start` gets one clause before `(error quit)`: `(:status error :reason handover-running :instance-id ID :handover-id HANDOVER-ID :message TEXT)`.
 - So every start path through `claude-code-ide-control--start` (launch, resume) gives the same result. `M-x` starts show a plain error, because the parent is `user-error`.
 - A coordinator polls `claude-code-ide-handover-status` with that ID, and launches again after the end.
