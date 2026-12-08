@@ -984,6 +984,150 @@ project line."
         (mapc #'kill-buffer buffers)
         (claude-code-ide-tests--clear-processes)))))
 
+(defun claude-code-ide-tests--status-list (rows &optional name)
+  "Return a new buffer NAME in the status list mode that shows ROWS at time 100."
+  (let ((buffer (generate-new-buffer (or name " *cci-test-status-list*"))))
+    (with-current-buffer buffer
+      (claude-code-ide-session-status-list-mode)
+      (setq tabulated-list-entries (claude-code-ide-session-status--entries rows 100.0))
+      (tabulated-list-print))
+    buffer))
+
+(ert-deftest claude-code-ide-test-status-session-cell-copy ()
+  "The Session cell shows the full name on hover, and a click copies it.
+The click does not visit the session; RET still does."
+  (let* ((name "cci-test a session name that is much longer than the column")
+         (session (make-claude-code-ide-mcp-session :project-dir "/tmp/cci-test-copy/"
+                                                    :instance-name name))
+         (buffer (claude-code-ide-tests--status-list (list (list session 'untracked nil nil nil))))
+         (kill-ring nil)
+         (kill-ring-yank-pointer nil)
+         (interprogram-cut-function nil)
+         (inhibit-message t)
+         (selections nil)
+         (graphic t))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-min))
+          (should (search-forward "cci-test a session" nil t))
+          (let ((pos (match-beginning 0)))
+            ;; The cell is cut, but its tooltip and copy target are the full name
+            (should (string-match-p "…" (buffer-substring pos (line-end-position))))
+            (should-not (string-match-p "column" (buffer-substring pos (line-end-position))))
+            (should (equal (get-text-property pos 'help-echo) name))
+            (should (equal (get-text-property (1- (search-forward "…")) 'help-echo) name))
+            (should (eq (get-text-property pos 'mouse-face) 'highlight))
+            (should (eq (lookup-key (get-text-property pos 'keymap) [mouse-1])
+                        #'claude-code-ide-session-status-copy-click))
+            (should (eq (lookup-key (get-text-property pos 'keymap) [mouse-2])
+                        #'claude-code-ide-session-status-copy-click))
+            (goto-char pos)
+            (should (eq (key-binding (kbd "RET")) #'claude-code-ide-session-status-visit))
+            (cl-letf (((symbol-function 'mouse-set-point) (lambda (_event) (goto-char pos)))
+                      ((symbol-function 'display-graphic-p) (lambda (&rest _) graphic))
+                      ((symbol-function 'gui-set-selection)
+                       (lambda (type text) (push (list type text) selections)))
+                      ((symbol-function 'claude-code-ide-session-status--visit-session)
+                       (lambda (_item) (error "A copy click must not visit"))))
+              ;; Graphic Emacs: the kill ring and the clipboard, even without
+              ;; implicit clipboard integration
+              (claude-code-ide-session-status-copy-click '(mouse-1 nil))
+              (should (equal (car kill-ring) name))
+              (should (equal selections (list (list 'CLIPBOARD name))))
+              ;; Terminal Emacs: the kill ring only
+              (setq graphic nil selections nil kill-ring nil)
+              (claude-code-ide-session-status-copy-click '(mouse-1 nil))
+              (should (equal (car kill-ring) name))
+              (should-not selections)
+              ;; A clipboard that fails leaves the kill ring filled
+              (setq graphic t kill-ring nil)
+              (cl-letf (((symbol-function 'gui-set-selection)
+                         (lambda (&rest _) (error "No clipboard"))))
+                (claude-code-ide-session-status-copy-click '(mouse-1 nil)))
+              (should (equal (car kill-ring) name)))))
+      (kill-buffer buffer))))
+
+(defun claude-code-ide-tests--width-entries (&rest cells)
+  "Return entries whose Provider, Model and State cells are each of CELLS."
+  (mapcar (lambda (cell) (list cell (vector "" "" (nth 0 cell) (nth 1 cell) (nth 2 cell) "" "")))
+          cells))
+
+(defun claude-code-ide-tests--widths ()
+  "Return the widths of the Provider, Model and State columns."
+  (mapcar (lambda (column) (nth 1 (aref tabulated-list-format column))) '(2 3 4)))
+
+(ert-deftest claude-code-ide-test-status-column-widths ()
+  "Provider, Model and State fit their widest recent value, at least their header.
+A width grows at once and shrinks only when the wider values aged out,
+so values that come and go do not make the columns jump."
+  (with-temp-buffer
+    (claude-code-ide-session-status-list-mode)
+    (let ((short (list "codex" "gpt" "idle"))
+          (long (list "claude" "claude-opus-5-5[1m]" "waiting-for-user/approval"))
+          (window claude-code-ide-session-status--width-window))
+      ;; Without rows: the header widths, and two spaces after each column
+      (should (equal (claude-code-ide-tests--widths) '(8 5 5)))
+      (should (equal (mapcar (lambda (column)
+                               (plist-get (nthcdr 3 (aref tabulated-list-format column)) :pad-right))
+                             '(2 3 4))
+                     '(2 2 2)))
+      (should-not (claude-code-ide-session-status--fit-columns
+                   (claude-code-ide-tests--width-entries short) 0.0))
+      (should (equal (claude-code-ide-tests--widths) '(8 5 5)))
+      ;; A wider value grows the columns at once
+      (should (claude-code-ide-session-status--fit-columns
+               (claude-code-ide-tests--width-entries short long) 10.0))
+      (should (equal (claude-code-ide-tests--widths) '(8 19 25)))
+      ;; Short and long values that alternate keep the wide layout
+      (dolist (time '(20.0 30.0 40.0 50.0))
+        (should-not (claude-code-ide-session-status--fit-columns
+                     (claude-code-ide-tests--width-entries (if (= time 30.0) long short))
+                     time))
+        (should (equal (claude-code-ide-tests--widths) '(8 19 25))))
+      ;; Not yet aged out
+      (should-not (claude-code-ide-session-status--fit-columns
+                   (claude-code-ide-tests--width-entries short) (+ 30.0 window)))
+      ;; Aged out: back to the header widths
+      (should (claude-code-ide-session-status--fit-columns
+               (claude-code-ide-tests--width-entries short) (+ 31.0 window)))
+      (should (equal (claude-code-ide-tests--widths) '(8 5 5)))
+      ;; Display width, not length
+      (claude-code-ide-session-status--fit-columns
+       (claude-code-ide-tests--width-entries (list "codex" "模型模型模型" "idle")) 1000.0)
+      (should (equal (claude-code-ide-tests--widths) '(8 12 5)))
+      ;; The history keeps one time per width
+      (should (= (length (alist-get 3 claude-code-ide-session-status--widths)) 2)))))
+
+(ert-deftest claude-code-ide-test-status-column-widths-in-buffer ()
+  "A refresh fits the columns, and a long model shows whole, two spaces before State."
+  (claude-code-ide-tests--with-status
+    (let* ((model "cci-test-a-very-long-model-name-of-40-chars")
+           (rows (list (list (claude-code-ide-instance-create :id "cci-test-width" :provider 'claude
+                                                              :model model)
+                             'untracked nil nil nil)))
+           (buffer (claude-code-ide-tests--status-list
+                    rows claude-code-ide-session-status--buffer-name)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'claude-code-ide-session-status--rows)
+                     (lambda (&optional _now) rows)))
+            (claude-code-ide-session-status--refresh)
+            (with-current-buffer buffer
+              (should (= (nth 1 (aref tabulated-list-format 3)) (string-width model)))
+              (should (string-match-p (concat (regexp-quote model) "  unknown") (buffer-string))))
+            ;; Reopened after `q' (buried, in no window): sized afresh
+            (setf (claude-code-ide-instance-model (car (car rows))) "gpt")
+            (cl-letf (((symbol-function 'display-buffer) #'ignore))
+              ;; Still shown: the wide value counts for its window
+              (save-window-excursion
+                (set-window-buffer (selected-window) buffer)
+                (claude-code-ide-session-status--display))
+              (with-current-buffer buffer
+                (should (= (nth 1 (aref tabulated-list-format 3)) (string-width model))))
+              (claude-code-ide-session-status--display))
+            (with-current-buffer buffer
+              (should (= (nth 1 (aref tabulated-list-format 3)) (string-width "Model")))))
+        (kill-buffer buffer)))))
+
 ;;; The time limit of the hook scripts
 
 (defun claude-code-ide-tests--held-lock-run (script args lock environment)

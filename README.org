@@ -870,6 +870,9 @@ The mode keeps the buffer up to date, but it does not show it. =M-x claude-code-
 
 Codex instances are in the same buffer. Each line shows the provider, the model (=unknown= when not known), and the common state with its reason (a =?= marks a guess).
 
+- A long session name is cut. Point the mouse at a session name to see it whole. A click on it copies the full name to the kill ring and, in a graphic frame, to the clipboard; it does not go to the session.
+- The Provider, Model and State columns are as wide as their widest value of the last 10 minutes. A column grows at once and shrinks only when the wider values are gone for 10 minutes, so the columns do not jump. When you show the buffer again, the columns fit the current values.
+
 - A Codex start asks you to trust its status hooks when they are not trusted yet (see Codex). =M-x claude-code-ide-codex-trust-hooks= is the manual way, for example after a no: it shows the hooks and, after a confirmation, trusts them in =~/.codex/config.toml=. An instance that started without hooks gets status after its restart.
 - =claude-code-ide-codex-events-trust-timeout= (default 5) is the number of seconds that a start from a command waits for the hook trust check.
 - =claude-code-ide-codex-events-trust-at-load= (default =ask=) makes Emacs check the hook trust once after its start, when it is idle, and ask once when the hooks are not trusted. A start from a coordinator or an agent never asks, so this question is the one you see. A daemon waits for its first frame, and the question waits while the minibuffer is active. Nothing happens in batch Emacs, without a Codex CLI, or with the status tracking off. A no counts, and a reload asks no more. =never= turns the check off.
