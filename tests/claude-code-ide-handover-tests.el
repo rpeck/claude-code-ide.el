@@ -606,8 +606,9 @@ BODY can use `worktree', the folder of a Git repository."
 
 (defun claude-code-ide-handover-tests--ask-fails (reader project)
   "Start a handover of a person in PROJECT; its question calls READER.
-The source leaves a stray.  Return (ID MESSAGES): the handover ID and the messages.  The run must
-stay `needs-user', saved, with no new question and no timer."
+The source leaves a stray.  Return (ID MESSAGES): the handover ID and
+the messages.  The run must stay `needs-user', saved, with no new
+question and no timer."
   (claude-code-ide-handover-tests--add project 'cci-test-a
                                        (claude-code-ide-handover-tests--other project) 'idle)
   (setq claude-code-ide-handover-tests--stop-result
