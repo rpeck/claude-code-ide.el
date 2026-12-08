@@ -1898,17 +1898,44 @@ means that this Emacs reports no instances."
     map)
   "Keymap of a status label: a click goes to the session of the line.")
 
+(defvar claude-code-ide-session-status--copy-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'claude-code-ide-session-status-copy-click)
+    (define-key map [mouse-2] #'claude-code-ide-session-status-copy-click)
+    map)
+  "Keymap of a Session cell: a click copies the full name of the session.")
+
 (defconst claude-code-ide-session-status--session-width 30
   "Width of the Session column; longer names are cut.")
 
-(defconst claude-code-ide-session-status--provider-width 8
-  "Width of the Provider column.")
+(defconst claude-code-ide-session-status--width-window 600
+  "Seconds that a value keeps the width of its column after it was last shown.
+See `claude-code-ide-session-status--fit-columns'.")
 
-(defconst claude-code-ide-session-status--model-width 16
-  "Width of the Model column; longer names are cut.")
+(defvar-local claude-code-ide-session-status--widths nil
+  "Alist of column index -> alist of (DISPLAY-WIDTH . TIME LAST SHOWN).")
 
-(defconst claude-code-ide-session-status--state-width 26
-  "Width of the State column, the common state and its reason.")
+(defun claude-code-ide-session-status--fit-columns (entries now)
+  "Size the Provider, Model and State columns to their widest value of late.
+Record the width of each such cell of ENTRIES at NOW.  A column is as
+wide as its header or its widest value of the last
+`claude-code-ide-session-status--width-window' seconds, so it grows at
+once and shrinks only when the wider values aged out.  Return non-nil
+when a width changed."
+  (let ((changed nil))
+    (dolist (column '(2 3 4) changed)
+      (let ((seen (alist-get column claude-code-ide-session-status--widths))
+            (spec (aref tabulated-list-format column)))
+        (dolist (entry entries)
+          (setf (alist-get (string-width (aref (cadr entry) column)) seen) now))
+        (setq seen (cl-remove-if (lambda (pair)
+                                   (< (cdr pair) (- now claude-code-ide-session-status--width-window)))
+                                 seen))
+        (setf (alist-get column claude-code-ide-session-status--widths) seen)
+        (let ((width (apply #'max (string-width (car spec)) (mapcar #'car seen))))
+          (unless (eql width (nth 1 spec))
+            (setf (nth 1 spec) width)
+            (setq changed t)))))))
 
 (defun claude-code-ide-session-status--provider-label (item)
   "Return the provider name of ITEM for its row, or \"unknown\".
@@ -2014,13 +2041,16 @@ Each group starts with a header entry whose id is the group."
                                                         'help-echo "mouse-1: go to this session"
                                                         'follow-link t
                                                         'keymap claude-code-ide-session-status--label-map)
-                                            (truncate-string-to-width
-                                             (concat "  " (claude-code-ide-session-status--session-label item))
-                                             claude-code-ide-session-status--session-width nil nil "…")
+                                            (let ((name (claude-code-ide-session-status--session-label item)))
+                                              (propertize (truncate-string-to-width
+                                                           (concat "  " name)
+                                                           claude-code-ide-session-status--session-width nil nil "…")
+                                                          'help-echo name
+                                                          'mouse-face 'highlight
+                                                          'follow-link t
+                                                          'keymap claude-code-ide-session-status--copy-map))
                                             (claude-code-ide-session-status--provider-label item)
-                                            (truncate-string-to-width
-                                             (claude-code-ide-session-status--model-label item)
-                                             claude-code-ide-session-status--model-width nil nil "…")
+                                            (claude-code-ide-session-status--model-label item)
                                             (claude-code-ide-session-status--format-state common)
                                             (claude-code-ide-session-status--age since now)
                                             (or detail "")))))
@@ -2129,15 +2159,17 @@ the line, or of the first session at a quota limit.
   (setq tabulated-list-format
         (vector (list "Status" (claude-code-ide-session-status--label-width) nil)
                 (list "Session" claude-code-ide-session-status--session-width nil)
-                (list "Provider" claude-code-ide-session-status--provider-width nil)
-                (list "Model" claude-code-ide-session-status--model-width nil)
-                (list "State" claude-code-ide-session-status--state-width nil)
+                ;; Fresh lists: `--fit-columns' sets their widths in place
+                (list "Provider" 0 nil :pad-right 2)
+                (list "Model" 0 nil :pad-right 2)
+                (list "State" 0 nil :pad-right 2)
                 '("For" 5 nil :right-align t)
                 '("Detail" 0 nil)))
   (setq tabulated-list-sort-key nil)
   (setq tabulated-list-padding claude-code-ide-session-status-indent)
   (setq-local tabulated-list-printer #'claude-code-ide-session-status--print-entry)
   (add-hook 'tabulated-list-revert-hook #'claude-code-ide-session-status--refresh nil t)
+  (claude-code-ide-session-status--fit-columns nil (float-time))
   (tabulated-list-init-header))
 
 (defun claude-code-ide-session-status--refresh ()
@@ -2153,6 +2185,11 @@ the line, or of the first session at a quota limit.
               (let ((dropped (claude-code-ide-session-status--dropped-entry))
                     (entries (claude-code-ide-session-status--entries rows now)))
                 (if dropped (cons dropped entries) entries)))
+        ;; A hidden buffer keeps no old widths, so it shows again sized afresh
+        (unless (get-buffer-window buffer t)
+          (setq claude-code-ide-session-status--widths nil))
+        (when (claude-code-ide-session-status--fit-columns tabulated-list-entries now)
+          (tabulated-list-init-header))
         (tabulated-list-print t))
       (dolist (window (get-buffer-window-list buffer nil t))
         (when (window-parameter window 'window-side)
@@ -2181,6 +2218,22 @@ ITEM is a session or a descriptor."
           (select-window window))
       (when-let* ((window (claude-code-ide--display-buffer-in-side-window buffer)))
         (select-window window)))))
+
+(defun claude-code-ide-session-status--copy (text)
+  "Put TEXT in the kill ring and, in a graphic frame, on the clipboard.
+The clipboard gets TEXT also when `select-enable-clipboard' is off; a
+clipboard that fails leaves the kill ring filled."
+  (kill-new text)
+  (when (display-graphic-p)
+    (ignore-errors (gui-set-selection 'CLIPBOARD text)))
+  (message "Copied: %s" text))
+
+(defun claude-code-ide-session-status-copy-click (event)
+  "Copy the full name of the session whose Session cell the mouse EVENT clicked."
+  (interactive "e")
+  (mouse-set-point event)
+  (when-let* ((item (tabulated-list-get-id)))
+    (claude-code-ide-session-status--copy (claude-code-ide-session-status--session-label item))))
 
 (defun claude-code-ide-session-status-visit-click (event)
   "Go to the session whose status label the mouse EVENT clicked."
