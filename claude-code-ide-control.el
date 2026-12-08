@@ -210,10 +210,11 @@ instance that does not run gives (:status error :reason not-running)."
 
 (define-error 'claude-code-ide-worktree-held "Working tree held by a handover" 'user-error)
 
-(defvar claude-code-ide-control--held-data nil
+(defvar claude-code-ide-control--structured-held-error nil
   "Non-nil while `claude-code-ide-control--start' runs a start.
 A start in a held working tree then signals `claude-code-ide-worktree-held'
-with its data; any other start gets a `user-error' with the text.")
+with its data; any other start gets a `user-error' with the text.  A
+timer that starts an instance during that start sees it too.")
 
 (defun claude-code-ide-control-held-message (handover-id worktree stage &optional note)
   "Return the text for the WORKTREE that the handover HANDOVER-ID holds at STAGE.
@@ -230,7 +231,7 @@ its `claude-code-ide-worktree-held' error is (HANDOVER-ID WORKTREE
 STAGE NOTE)."
   (condition-case err
       (progn
-        (let ((claude-code-ide-control--held-data t))
+        (let ((claude-code-ide-control--structured-held-error t))
           (funcall thunk))
         (claude-code-ide-control--started instance-id))
     (claude-code-ide-worktree-held

@@ -70,7 +70,7 @@ This document describes the control operations of claude-code-ide.el, the prompt
 - `:extra-flags` replaces `claude-code-ide-cli-extra-flags` for this start. The MCP tool does not have this argument.
 - The operation makes the instance ID before the start, and the start uses it. So the result always names the instance that started.
 - The result has `:instance-id`, `:provider`, `:generation`, `:display-name`, and `:native-id`.
-- Error reasons: `no-directory`, `unknown-provider`, `handover-running` (a handover holds the worktree; the result has its `:handover-id`: poll `claude-code-ide-handover-status`, and launch again after its end), `start-failed` (with the message of the start), `mailbox-needs-mcp-server` (the mailbox mode is on, and the MCP tools server is off or does not start; see [mailbox.md](mailbox.md)).
+- Error reasons: `no-directory`, `unknown-provider`, `handover-running` (a handover holds the worktree; the result has its `:handover-id`: poll `claude-code-ide-handover-status`, and launch again after its end; when the handover waits for a person, or its Emacs ended, `:message` names `M-x claude-code-ide-handover-resolve`), `start-failed` (with the message of the start), `mailbox-needs-mcp-server` (the mailbox mode is on, and the MCP tools server is off or does not start; see [mailbox.md](mailbox.md)).
 
 ### resume
 

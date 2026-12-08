@@ -676,13 +676,15 @@ On Emacs 31, `read-from-minibuffer' sets that buffer again at the answer."
           '(:status strays :strays ((:pid 4444 :command "cci-test-watch" :cwd "/x/proj"
                                           :reason worktree))))
     (let ((victim (generate-new-buffer " cci-test-terminal"))
-          (reader-buffer nil))
+          (reader-buffer nil)
+          (live-after-kill nil))
+      (push victim claude-code-ide-handover-tests--buffers)
+      ;; The checks run after the question: `--ask' catches an error in the reader
       (cl-letf (((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices &rest _)
                    (setq reader-buffer (current-buffer))
                    (kill-buffer victim)
-                   (should (eq (current-buffer) reader-buffer))
-                   (should (buffer-live-p reader-buffer))
+                   (setq live-after-kill (buffer-live-p reader-buffer))
                    (assq ?c choices))))
         (let ((id (plist-get (claude-code-ide-handover-session "cci-test-src" 'cci-test-b
                                                                :interactive t)
@@ -690,6 +692,7 @@ On Emacs 31, `read-from-minibuffer' sets that buffer again at the answer."
           (with-current-buffer victim (claude-code-ide-handover-tests--run-timers))
           (should reader-buffer)
           (should-not (eq reader-buffer victim))
+          (should live-after-kill)
           (should (eq (plist-get (claude-code-ide-handover-status id) :status) 'cancelled)))))))
 
 (ert-deftest claude-code-ide-test-handover-held-start-guidance ()
@@ -713,11 +716,17 @@ On Emacs 31, `read-from-minibuffer' sets that buffer again at the answer."
           (should (string-match-p (concat "Handover " (regexp-quote id) " holds the working tree")
                                   (error-message-string err)))
           (should-not (string-match-p "handover-resolve" (error-message-string err))))
-        ;; A running handover of the registry only (of an Emacs that ended): the command
-        (let ((run (gethash id claude-code-ide-handover--runs)))
+        ;; A running handover of the registry only: the command when its Emacs
+        ;; ended; nothing when another Emacs runs it
+        (let ((run (gethash id claude-code-ide-handover--runs))
+              (owner nil))
           (remhash id claude-code-ide-handover--runs)
-          (should (string-match-p "M-x claude-code-ide-handover-resolve takes it over"
-                                  (error-message-string (funcall start))))
+          (cl-letf (((symbol-function 'claude-code-ide-session-registry--handover-owner)
+                     (lambda (_) owner)))
+            (should (string-match-p "M-x claude-code-ide-handover-resolve takes it over"
+                                    (error-message-string (funcall start))))
+            (setq owner 'other)
+            (should-not (string-match-p "handover-resolve" (error-message-string (funcall start)))))
           (puthash id run claude-code-ide-handover--runs))
         ;; A handover that waits for a person: the reason and the command
         (setq claude-code-ide-handover-tests--stop-result
