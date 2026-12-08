@@ -1128,6 +1128,409 @@ so values that come and go do not make the columns jump."
               (should (= (nth 1 (aref tabulated-list-format 3)) (string-width "Model")))))
         (kill-buffer buffer)))))
 
+;;; PRs and tickets
+
+(ert-deftest claude-code-ide-test-status-links-parse ()
+  "The repository, the PRs and the tickets of a worktree come from git and gh output."
+  (dolist (url '("git@github.com:o/r.git" "https://github.com/o/r" "https://github.com/o/r.git"
+                 "ssh://git@github.com/o/r.git"))
+    (should (equal (claude-code-ide-session-status--github-repo url) "o/r")))
+  (should-not (claude-code-ide-session-status--github-repo "git@gitlab.com:o/r.git"))
+  (should-not (claude-code-ide-session-status--github-repo ""))
+  ;; Open and merged PRs of the repository itself, by number
+  (should (equal (mapcar (lambda (pr) (alist-get 'number pr))
+                         (claude-code-ide-session-status--parse-prs
+                          "[{\"number\":9,\"state\":\"MERGED\",\"isCrossRepository\":false},
+                            {\"number\":3,\"state\":\"OPEN\",\"isCrossRepository\":false},
+                            {\"number\":4,\"state\":\"CLOSED\",\"isCrossRepository\":false},
+                            {\"number\":5,\"state\":\"OPEN\",\"isCrossRepository\":true}]"))
+                 '(3 9)))
+  (should-not (claude-code-ide-session-status--parse-prs "[]"))
+  (should (eq (claude-code-ide-session-status--parse-prs "not json") 'unknown))
+  (should (eq (claude-code-ide-session-status--parse-prs nil) 'unknown))
+  ;; JSON of another shape is unknown, so a cell never fails on it
+  (dolist (json '("{\"number\":5}" "{}" "null" "[5]" "[{\"number\":5,\"state\":null}]"
+                  "[{\"number\":\"5\",\"state\":\"OPEN\"}]"
+                  "[{\"number\":5,\"state\":\"OPEN\",\"title\":7}]"
+                  "[{\"number\":5,\"state\":\"OPEN\",\"closingIssuesReferences\":[{\"number\":1}]}]"))
+    (should (eq (claude-code-ide-session-status--parse-prs json) 'unknown)))
+  ;; Tickets: a whole number segment of the branch is a GitHub issue
+  (let ((claude-code-ide-session-status-ticket-prefixes nil))
+    (should (equal (claude-code-ide-session-status--tickets "feat/sessions-buffer-52-prs" "o/r" nil)
+                   '("#52")))
+    (should-not (claude-code-ide-session-status--tickets "fix/tests-emacs31" "o/r" nil))
+    (should-not (claude-code-ide-session-status--tickets nil "o/r" nil)))
+  ;; Closing references of the same repository, and keys of the prefixes
+  ;; in the branch and the PR texts, without case; sorted, no duplicates
+  (let ((claude-code-ide-session-status-ticket-prefixes '("DEAL" "A.B"))
+        (prs (list '((number . 7) (title . "DEAL-9: fix")
+                     (body . "See deal-12345, DEAL-9, IDEAL-1, A.B-3 and AxB-4")
+                     (closingIssuesReferences ((number . 10) (url . "https://github.com/o/r/issues/10"))
+                                              ((number . 11) (url . "https://github.com/x/y/issues/11")))))))
+    (should (equal (claude-code-ide-session-status--tickets "deal-7/issue-2-fix" "o/r" prs)
+                   '("A.B-3" "DEAL-7" "DEAL-9" "DEAL-12345" "#2" "#10")))
+    ;; Keys next to each other leave no number for an issue
+    (should (equal (claude-code-ide-session-status--tickets "DEAL-7-DEAL-8_A.B-9" "o/r" nil)
+                   '("A.B-9" "DEAL-7" "DEAL-8")))))
+
+(ert-deftest claude-code-ide-test-status-links-cells ()
+  "Each worktree shows its own PRs and tickets.
+A click on a PR opens it in the browser; a click on Ticket(s) copies
+the full list; RET still visits.  Unknown is a dim ?, none is blank."
+  (let* ((claude-code-ide-session-status--links (make-hash-table :test 'equal))
+         (claude-code-ide-session-status-ticket-prefixes '("DEAL"))
+         (sessions (mapcar (lambda (name)
+                             (make-claude-code-ide-mcp-session
+                              :project-dir (format "/tmp/cci-test-wt-%s/" name)
+                              :instance-name (format "cci-test %s" name)))
+                           '("a" "b" "c" "d" "e")))
+         (rows (mapcar (lambda (session) (list session 'untracked nil nil nil)) sessions))
+         (cells (lambda (name)
+                  (let ((entry (cadr (assq (nth (- (aref name 0) ?a) sessions)
+                                           (claude-code-ide-session-status--entries rows 100.0)))))
+                    (list (aref entry 6) (aref entry 7) (aref entry 8)))))
+         (full "DEAL-2, DEAL-3, DEAL-12345, #52")
+         (kill-ring nil)
+         (kill-ring-yank-pointer nil)
+         (interprogram-cut-function nil)
+         (inhibit-message t)
+         (opened nil))
+    (puthash "/tmp/cci-test-wt-a/"
+             (list :branch "feat/x-52" :repo "o/r"
+                   :prs (list '((number . 54) (state . "MERGED") (url . "https://github.com/o/r/pull/54")
+                                (title . "Fit") (body . "DEAL-12345 DEAL-2"))
+                              '((number . 57) (state . "OPEN") (url . "https://github.com/o/r/pull/57")
+                                (title . "More") (body . "DEAL-3"))
+                              '((number . 60) (state . "OPEN") (url . "file:///etc/passwd")
+                                (title . "Bad") (body . ""))))
+             claude-code-ide-session-status--links)
+    (puthash "/tmp/cci-test-wt-b/" (list :branch "main" :repo "o/r" :prs nil)
+             claude-code-ide-session-status--links)
+    (puthash "/tmp/cci-test-wt-c/" (list :branch "feat/y-8" :repo "o/r" :prs 'unknown)
+             claude-code-ide-session-status--links)
+    (puthash "/tmp/cci-test-wt-d/" (list :branch nil :prs 'unknown)
+             claude-code-ide-session-status--links)
+    (pcase-let ((`(,prs ,tickets ,detail) (funcall cells "a")))
+      (should (equal (substring-no-properties prs) "#54✓ #57 #60"))
+      (should (equal (get-text-property 0 'claude-code-ide-session-status-url prs)
+                     "https://github.com/o/r/pull/54"))
+      (should (string-match-p "merged" (get-text-property 0 'help-echo prs)))
+      (should (equal (get-text-property (string-search "#57" prs) 'claude-code-ide-session-status-url prs)
+                     "https://github.com/o/r/pull/57"))
+      (should (eq (lookup-key (get-text-property 0 'keymap prs) [mouse-1])
+                  #'claude-code-ide-session-status-open-click))
+      ;; Ticket(s): 11 columns, the full list on hover and for the copy
+      (should (equal (substring-no-properties tickets) "DEAL-2, DE…"))
+      (should (= (string-width tickets) 11))
+      (should (equal (get-text-property 0 'help-echo tickets) full))
+      (should (equal (get-text-property 10 'claude-code-ide-session-status-copy tickets) full))
+      (should (equal detail "")))
+    ;; None: blank.  Unknown PRs: a dim ?, but the tickets of the branch
+    (should (equal (mapcar #'substring-no-properties (butlast (funcall cells "b"))) '("" "")))
+    (pcase-let ((`(,prs ,tickets ,_) (funcall cells "c")))
+      (should (equal prs "?"))
+      (should (eq (get-text-property 0 'face prs) 'shadow))
+      (should (equal (substring-no-properties tickets) "#8")))
+    (pcase-let ((`(,prs ,tickets ,_) (funcall cells "d")))
+      (should (equal (list prs tickets) '("?" "?")))
+      (should (string-match-p "gh" (get-text-property 0 'help-echo prs))))
+    ;; Not looked up yet: a dim ? that says so
+    (pcase-let ((`(,prs ,tickets ,_) (funcall cells "e")))
+      (should (equal (list prs tickets) '("?" "?")))
+      (should (string-match-p "not looked up yet" (get-text-property 0 'help-echo prs))))
+    ;; Clicks in the buffer
+    (let ((buffer (claude-code-ide-tests--status-list rows)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (push url opened)))
+                      ((symbol-function 'claude-code-ide-session-status--visit-session)
+                       (lambda (_item) (error "A click must not visit"))))
+              (dolist (target '("#57" "DEAL-2, DE"))
+                (goto-char (point-min))
+                (search-forward target)
+                (let ((pos (match-beginning 0)))
+                  (cl-letf (((symbol-function 'mouse-set-point) (lambda (_event) (goto-char pos))))
+                    (call-interactively (lookup-key (get-text-property pos 'keymap) [mouse-1])
+                                        nil (vector '(mouse-1 nil))))
+                  (should (eq (key-binding (kbd "RET")) #'claude-code-ide-session-status-visit)))))
+            (should (equal opened '("https://github.com/o/r/pull/57")))
+            (should (equal (car kill-ring) full))
+            ;; A PR without a web address is no link
+            (goto-char (point-min))
+            (search-forward "#60")
+            (should-not (get-text-property (match-beginning 0) 'keymap))
+            (should-not (get-text-property (match-beginning 0) 'mouse-face))
+            ;; The PRs column fits its widest value
+            (claude-code-ide-session-status--fit-columns tabulated-list-entries 100.0)
+            (should (= (nth 1 (aref tabulated-list-format 6)) (string-width "#54✓ #57 #60"))))
+        (kill-buffer buffer)))))
+
+(defun claude-code-ide-tests--git-repo (dir branch)
+  "Make a Git repository DIR on BRANCH whose origin is the GitHub repo o/r."
+  (make-directory dir t)
+  (should (zerop (call-process "git" nil nil nil "init" "-q" "-b" branch dir)))
+  (should (zerop (call-process "git" nil nil nil "-C" dir "remote" "add" "origin"
+                               "git@github.com:o/r.git"))))
+
+(defmacro claude-code-ide-tests--with-links (gh &rest body)
+  "Run BODY with lookups on, a new cache, and the shell text GH as `gh'.
+GH nil means no gh.  BODY sees ROOT (a temporary folder), MAIN (a Git
+repository on its default branch trunk), DIR (a linked worktree of it
+on the branch feat/links-7), CALLS (the file where gh writes its
+arguments) and NOW."
+  (declare (indent 1))
+  `(let* ((root (make-temp-file "cci-test-links-" t))
+          (dir (file-name-as-directory (expand-file-name "wt" root)))
+          (main (file-name-as-directory (expand-file-name "main" root)))
+          (calls (expand-file-name "gh-calls" root))
+          (bin (expand-file-name "bin" root))
+          (process-environment
+           (cons (claude-code-ide-tests--shim-bin
+                  root (cons "gh" (concat "echo \"$@\" >> " (shell-quote-argument calls) "\n"
+                                          (or ,gh "exit 1\n"))))
+                 process-environment))
+          (exec-path (cons bin exec-path))
+          (claude-code-ide-session-status--look-up-links t)
+          (claude-code-ide-session-status--links (make-hash-table :test 'equal))
+          (claude-code-ide-session-status--links-process nil)
+          (now (float-time)))
+     (ignore root dir main calls now)
+     (unwind-protect
+         (cl-letf (((symbol-function 'executable-find)
+                    (let ((real (symbol-function 'executable-find)))
+                      (lambda (name &rest args)
+                        (if (equal name "gh")
+                            (and ,gh (expand-file-name "gh" bin))
+                          (apply real name args))))))
+           ;; The default branch is trunk, from origin/HEAD
+           (claude-code-ide-tests--git-repo main "trunk")
+           (dolist (args `(("symbolic-ref" "refs/remotes/origin/HEAD" "refs/remotes/origin/trunk")
+                           ("-c" "user.name=cci-test" "-c" "user.email=cci-test@example.com"
+                            "commit" "-q" "--allow-empty" "-m" "cci-test")
+                           ("worktree" "add" "-q" "-b" "feat/links-7" ,dir)))
+             (should (zerop (apply #'call-process "git" nil nil nil "-C" main args))))
+           ,@body)
+       (claude-code-ide-session-status--links-stop)
+       (delete-directory root t))))
+
+(defun claude-code-ide-tests--links-done ()
+  "Wait until no lookup holds the slot."
+  (claude-code-ide-tests--wait-until
+   (lambda () (null claude-code-ide-session-status--links-process))))
+
+(defun claude-code-ide-tests--gh-calls (calls)
+  "Return the lines that the shim gh wrote to the file CALLS."
+  (and (file-exists-p calls)
+       (split-string (with-temp-buffer (insert-file-contents calls) (buffer-string)) "\n" t)))
+
+(ert-deftest claude-code-ide-test-status-links-lookup ()
+  "A lookup reads the branch with git and the PRs with gh, without a wait.
+One lookup runs at a time.  The branch is read again after 30 s, the
+PRs only after 300 s or a new branch.  The default branch gets no gh call."
+  (claude-code-ide-tests--with-links
+      "cat <<'EOF'
+[{\"number\":5,\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/5\",\"title\":\"t\",\"body\":\"\",\"isCrossRepository\":false,\"closingIssuesReferences\":[]}]
+EOF
+"
+    (claude-code-ide-session-status--links-update (list dir main) now)
+    (let ((first claude-code-ide-session-status--links-process))
+      (should (process-live-p first))
+      ;; The refresh does not wait, and starts no second lookup
+      (should-not (gethash dir claude-code-ide-session-status--links))
+      (claude-code-ide-session-status--links-update (list dir main) now)
+      (should (eq claude-code-ide-session-status--links-process first)))
+    (claude-code-ide-tests--wait-until
+     (lambda () (consp (plist-get (gethash dir claude-code-ide-session-status--links) :prs))))
+    (let ((entry (gethash dir claude-code-ide-session-status--links)))
+      (should (equal (plist-get entry :branch) "feat/links-7"))
+      (should (equal (plist-get entry :repo) "o/r"))
+      (should (equal (mapcar (lambda (pr) (alist-get 'number pr)) (plist-get entry :prs)) '(5))))
+    (should (equal (claude-code-ide-tests--gh-calls calls)
+                   '("pr list --repo o/r --head feat/links-7 --state all --limit 100 --json number,state,url,title,body,isCrossRepository,closingIssuesReferences")))
+    ;; The next directory; its default branch gets no gh call
+    (claude-code-ide-tests--links-done)
+    (claude-code-ide-session-status--links-update (list dir main) now)
+    (claude-code-ide-tests--links-done)
+    (should (equal (plist-get (gethash main claude-code-ide-session-status--links) :branch) "trunk"))
+    (should-not (plist-get (gethash main claude-code-ide-session-status--links) :prs))
+    (should (= (length (claude-code-ide-tests--gh-calls calls)) 1))
+    ;; Nothing is due: no lookup
+    (claude-code-ide-session-status--links-update (list dir main) (+ now 10))
+    (should-not (process-live-p claude-code-ide-session-status--links-process))
+    ;; The branch is read again, but the PRs are not due
+    (claude-code-ide-session-status--links-update (list dir main) (+ now 40))
+    (should (process-live-p claude-code-ide-session-status--links-process))
+    (claude-code-ide-tests--links-done)
+    (should (= (length (claude-code-ide-tests--gh-calls calls)) 1))
+    ;; A new branch fetches its PRs at once
+    (should (zerop (call-process "git" nil nil nil "-C" dir "checkout" "-q" "-b" "feat/other")))
+    (claude-code-ide-session-status--links-update (list dir) (+ now 80))
+    (claude-code-ide-tests--links-done)
+    (should (= (length (claude-code-ide-tests--gh-calls calls)) 2))
+    (should (equal (plist-get (gethash dir claude-code-ide-session-status--links) :branch) "feat/other"))
+    ;; After 300 s the PRs are fetched again
+    (claude-code-ide-session-status--links-update (list dir) (+ now 400))
+    (claude-code-ide-tests--links-done)
+    (should (= (length (claude-code-ide-tests--gh-calls calls)) 3))
+    ;; A new repository with the same branch, too
+    (should (zerop (call-process "git" nil nil nil "-C" dir "remote" "set-url" "origin"
+                                 "https://github.com/o/s.git")))
+    (claude-code-ide-session-status--links-update (list dir) (+ now 440))
+    (claude-code-ide-tests--links-done)
+    (should (string-match-p "--repo o/s " (car (last (claude-code-ide-tests--gh-calls calls)))))
+    ;; A git that fails (here: none on the PATH) keeps what the entry knew
+    (let ((process-environment (cons (concat "PATH=" bin) process-environment)))
+      (claude-code-ide-session-status--links-update (list dir) (+ now 480))
+      (claude-code-ide-tests--links-done))
+    (let ((entry (gethash dir claude-code-ide-session-status--links)))
+      (should (equal (plist-get entry :branch) "feat/other"))
+      (should (equal (plist-get entry :repo) "o/s"))
+      (should (consp (plist-get entry :prs)))
+      (should (= (plist-get entry :checked) (+ now 480))))
+    ;; A remote directory has none, and runs no process
+    (let ((remote "/ssh:cci-test-host:/tmp/cci-test/"))
+      (claude-code-ide-session-status--links-update (list remote) (+ now 600))
+      (should-not claude-code-ide-session-status--links-process)
+      (should (equal (plist-get (gethash remote claude-code-ide-session-status--links) :prs) nil))
+      (should (gethash remote claude-code-ide-session-status--links)))))
+
+(ert-deftest claude-code-ide-test-status-links-gate ()
+  "A lookup whose process ended keeps its slot until its callback ran.
+Only at the time limit does the slot go, also when that never happens."
+  (claude-code-ide-tests--with-links nil
+    (let ((ended (make-process :name "cci-test-ended" :command '("true") :noquery t
+                               :sentinel #'ignore)))
+      (claude-code-ide-tests--wait-until (lambda () (not (process-live-p ended))))
+      (setq claude-code-ide-session-status--links-process ended
+            claude-code-ide-session-status--links-deadline (+ now 60))
+      (claude-code-ide-session-status--links-update (list dir) now)
+      (should (eq claude-code-ide-session-status--links-process ended))
+      (should-not (gethash dir claude-code-ide-session-status--links))
+      ;; At the time limit the slot goes; the next refresh starts a lookup
+      (claude-code-ide-session-status--links-update (list dir) (+ now 61))
+      (should-not claude-code-ide-session-status--links-process)
+      (claude-code-ide-session-status--links-update (list dir) (+ now 62))
+      (should (process-live-p claude-code-ide-session-status--links-process))))
+  ;; A stop whose sentinel starts the next stage stops that one too
+  (claude-code-ide-tests--with-links nil
+    (let* ((first (make-process :name "cci-test-first" :command '("sleep" "30") :noquery t
+                                :sentinel #'ignore))
+           (second nil)
+           (owned (claude-code-ide-session-status--links-owned
+                   (lambda (_output)
+                     (setq second (make-process :name "cci-test-second" :command '("sleep" "30")
+                                                :noquery t :sentinel #'ignore)
+                           claude-code-ide-session-status--links-process second))))
+           (real (symbol-function 'delete-process)))
+      (setq claude-code-ide-session-status--links-process first)
+      (cl-letf (((symbol-function 'delete-process)
+                 (lambda (process)
+                   (funcall real process)
+                   (when (eq process first)
+                     (funcall owned "trunk\n\n\n" first)))))
+        (claude-code-ide-session-status--links-stop))
+      (should-not claude-code-ide-session-status--links-process)
+      (should (processp second))
+      (should-not (process-live-p second)))))
+
+(ert-deftest claude-code-ide-test-status-links-failures ()
+  "A failed, missing or hanging gh gives unknown PRs, and no retry before 300 s."
+  ;; Not logged in: gh fails
+  (claude-code-ide-tests--with-links "echo 'To get started, run: gh auth login' >&2\nexit 4\n"
+    (claude-code-ide-session-status--links-update (list dir) now)
+    (claude-code-ide-tests--links-done)
+    (should (eq (plist-get (gethash dir claude-code-ide-session-status--links) :prs) 'unknown))
+    (claude-code-ide-session-status--links-update (list dir) (+ now 40))
+    (claude-code-ide-tests--links-done)
+    (should (= (length (claude-code-ide-tests--gh-calls calls)) 1))
+    (should (eq (plist-get (gethash dir claude-code-ide-session-status--links) :prs) 'unknown)))
+  ;; No gh: no call at all
+  (claude-code-ide-tests--with-links nil
+    (claude-code-ide-session-status--links-update (list dir) now)
+    (claude-code-ide-tests--links-done)
+    (should (eq (plist-get (gethash dir claude-code-ide-session-status--links) :prs) 'unknown))
+    (should (equal (plist-get (gethash dir claude-code-ide-session-status--links) :branch) "feat/links-7"))
+    (should-not (claude-code-ide-tests--gh-calls calls)))
+  ;; A hang: ended at the time limit, then unknown
+  (claude-code-ide-tests--with-links "exec sleep 30\n"
+    (claude-code-ide-session-status--links-update (list dir) now)
+    (claude-code-ide-tests--wait-until (lambda () (claude-code-ide-tests--gh-calls calls)))
+    (should (process-live-p claude-code-ide-session-status--links-process))
+    (claude-code-ide-session-status--links-update (list dir) (+ now 30))
+    (should (process-live-p claude-code-ide-session-status--links-process))
+    (claude-code-ide-session-status--links-update
+     (list dir) (+ now claude-code-ide-session-status--links-time-limit 1))
+    (should-not (process-live-p claude-code-ide-session-status--links-process))
+    (should (eq (plist-get (gethash dir claude-code-ide-session-status--links) :prs) 'unknown)))
+  ;; A directory that is gone: unknown, and the next lookup can start
+  (claude-code-ide-tests--with-links nil
+    (let ((gone (expand-file-name "gone/" root)))
+      (claude-code-ide-session-status--links-update (list gone) now)
+      (claude-code-ide-tests--links-done)
+      (should (eq (plist-get (gethash gone claude-code-ide-session-status--links) :prs) 'unknown))
+      (claude-code-ide-session-status--links-update (list gone dir) now)
+      (should (process-live-p claude-code-ide-session-status--links-process))))
+  ;; Each directory gets its turn: one never looked up, then the one
+  ;; checked longest ago, not the first one that is due
+  (claude-code-ide-tests--with-links nil
+    (let ((dirs (mapcar (lambda (name) (expand-file-name (concat name "/") root)) '("a" "b" "c" "d"))))
+      (dotimes (i 3)
+        (claude-code-ide-session-status--links-update dirs (+ now (* 2 i))))
+      (claude-code-ide-session-status--links-update dirs (+ now 40))
+      (should (gethash (nth 3 dirs) claude-code-ide-session-status--links))
+      (should (= (plist-get (gethash (nth 0 dirs) claude-code-ide-session-status--links) :checked) now))
+      (claude-code-ide-session-status--links-update dirs (+ now 42))
+      (should (= (plist-get (gethash (nth 0 dirs) claude-code-ide-session-status--links) :checked)
+                 (+ now 42))))))
+
+(ert-deftest claude-code-ide-test-status-links-refresh-and-mode ()
+  "The refresh starts lookups only when they are on.
+The kill of the buffer ends a lookup, while git or gh runs, and so does
+the mode off."
+  (claude-code-ide-tests--with-status
+    (claude-code-ide-tests--with-links "exec sleep 30\n"
+      (let* ((rows (list (list (make-claude-code-ide-mcp-session :project-dir dir) 'untracked nil nil nil)))
+             (buffer nil)
+             (show (lambda ()
+                     (setq buffer (claude-code-ide-tests--status-list
+                                   rows claude-code-ide-session-status--buffer-name)))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'claude-code-ide-session-status--rows)
+                       (lambda (&optional _now) rows)))
+              (funcall show)
+              (let ((claude-code-ide-session-status--look-up-links nil))
+                (claude-code-ide-session-status--refresh)
+                (should-not claude-code-ide-session-status--links-process))
+              ;; While git runs
+              (claude-code-ide-session-status--refresh)
+              (should (process-live-p claude-code-ide-session-status--links-process))
+              (kill-buffer buffer)
+              (should-not (process-live-p claude-code-ide-session-status--links-process))
+              (should-not (claude-code-ide-tests--gh-calls calls))
+              ;; While gh runs
+              (clrhash claude-code-ide-session-status--links)
+              (funcall show)
+              (claude-code-ide-session-status--refresh)
+              (claude-code-ide-tests--wait-until (lambda () (claude-code-ide-tests--gh-calls calls)))
+              (kill-buffer buffer)
+              (should-not (process-live-p claude-code-ide-session-status--links-process))
+              ;; A new buffer looks up afresh: no ? of the stopped lookup
+              (should (zerop (hash-table-count claude-code-ide-session-status--links)))
+              ;; The mode off
+              (funcall show)
+              (claude-code-ide-session-status--refresh)
+              (should (process-live-p claude-code-ide-session-status--links-process))
+              (cl-letf (((symbol-function 'claude-code-ide-session-status--stop-timers) #'ignore))
+                (claude-code-ide-session-status-mode 1)
+                (claude-code-ide-session-status-mode -1))
+              (should-not (process-live-p claude-code-ide-session-status--links-process))
+              ;; No buffer of a lookup stays
+              (should-not (cl-find-if (lambda (b) (string-prefix-p " *claude-code-ide-links" (buffer-name b)))
+                                      (buffer-list))))
+          (when (buffer-live-p buffer) (kill-buffer buffer))
+          (when claude-code-ide-session-registry-mode
+            (claude-code-ide-session-registry-mode -1)))))))
+
 ;;; The time limit of the hook scripts
 
 (defun claude-code-ide-tests--held-lock-run (script args lock environment)
