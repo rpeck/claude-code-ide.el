@@ -2114,7 +2114,7 @@ start.  ENVIRONMENT is a list of VAR=VALUE added to the environment."
        (integerp (alist-get 'number pr))
        (member (alist-get 'state pr) '("OPEN" "MERGED" "CLOSED"))
        (cl-every (lambda (key) (let ((value (alist-get key pr))) (or (null value) (stringp value))))
-                 '(url title body))
+                 '(url title body mergedAt))
        (listp (alist-get 'closingIssuesReferences pr))
        (cl-every (lambda (issue) (and (consp issue)
                                       (integerp (alist-get 'number issue))
@@ -2260,7 +2260,8 @@ Without OUTPUT (git failed), the entry keeps what it knew."
                     (claude-code-ide-session-status--run-async
                      ;; shortcut: a branch with more than 100 PRs shows only 100 of them
                      (list gh "pr" "list" "--repo" repo "--head" branch "--state" "all" "--limit" "100"
-                           "--json" "number,state,url,title,body,isCrossRepository,closingIssuesReferences")
+                           "--json"
+                           "number,state,url,title,body,mergedAt,isCrossRepository,closingIssuesReferences")
                      dir
                      (claude-code-ide-session-status--links-owned
                       (lambda (output)
@@ -2288,8 +2289,22 @@ Without OUTPUT (git failed), the entry keeps what it knew."
                            "PRs and tickets: not looked up yet")))
 
 (defun claude-code-ide-session-status--prs-cell (entry)
-  "Return the PRs cell of the lookup ENTRY of a worktree: merged ones have a ✓."
-  (let ((prs (plist-get entry :prs)))
+  "Return the PRs cell of the lookup ENTRY of a worktree.
+It shows the open PRs and only the newest merged one (by merge time),
+with a ✓, so that a branch with many merged PRs keeps a narrow column.
+The tickets still come from all of them."
+  (let* ((prs (plist-get entry :prs))
+         (merged-p (lambda (pr) (equal (alist-get 'state pr) "MERGED")))
+         (newest (and (listp prs)
+                      (seq-reduce (lambda (best pr)
+                                    ;; On equal times the later PR (by number) wins
+                                    (if (and (funcall merged-p pr)
+                                             (or (null best)
+                                                 (not (string< (or (alist-get 'mergedAt pr) "")
+                                                               (or (alist-get 'mergedAt best) "")))))
+                                        pr
+                                      best))
+                                  prs nil))))
     (if (or (null entry) (eq prs 'unknown))
         (claude-code-ide-session-status--unknown-cell entry)
       (mapconcat (lambda (pr)
@@ -2305,7 +2320,8 @@ Without OUTPUT (git failed), the entry keeps what it knew."
                                       'mouse-face 'highlight 'follow-link t
                                       'keymap claude-code-ide-session-status--url-map)
                               (list 'help-echo help)))))
-                 prs " "))))
+                 (cl-remove-if (lambda (pr) (and (funcall merged-p pr) (not (eq pr newest)))) prs)
+                 " "))))
 
 (defun claude-code-ide-session-status--tickets-cell (entry)
   "Return the Ticket(s) cell of the lookup ENTRY of a worktree.

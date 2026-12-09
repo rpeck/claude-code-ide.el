@@ -1152,6 +1152,7 @@ so values that come and go do not make the columns jump."
   (dolist (json '("{\"number\":5}" "{}" "null" "[5]" "[{\"number\":5,\"state\":null}]"
                   "[{\"number\":\"5\",\"state\":\"OPEN\"}]"
                   "[{\"number\":5,\"state\":\"OPEN\",\"title\":7}]"
+                  "[{\"number\":5,\"state\":\"MERGED\",\"mergedAt\":7}]"
                   "[{\"number\":5,\"state\":\"OPEN\",\"closingIssuesReferences\":[{\"number\":1}]}]"))
     (should (eq (claude-code-ide-session-status--parse-prs json) 'unknown)))
   ;; Tickets: a whole number segment of the branch is a GitHub issue
@@ -1189,7 +1190,7 @@ the full list; RET still visits.  Unknown is a dim ?, none is blank."
                   (let ((entry (cadr (assq (nth (- (aref name 0) ?a) sessions)
                                            (claude-code-ide-session-status--entries rows 100.0)))))
                     (list (aref entry 6) (aref entry 7) (aref entry 8)))))
-         (full "DEAL-2, DEAL-3, DEAL-12345, #52")
+         (full "DEAL-2, DEAL-3, DEAL-12345, #49, #52")
          (kill-ring nil)
          (kill-ring-yank-pointer nil)
          (interprogram-cut-function nil)
@@ -1197,8 +1198,17 @@ the full list; RET still visits.  Unknown is a dim ?, none is blank."
          (opened nil))
     (puthash "/tmp/cci-test-wt-a/"
              (list :branch "feat/x-52" :repo "o/r"
-                   :prs (list '((number . 54) (state . "MERGED") (url . "https://github.com/o/r/pull/54")
-                                (title . "Fit") (body . "DEAL-12345 DEAL-2"))
+                   ;; The cell shows the open PRs and only the newest merged
+                   ;; one (by merge time); the tickets come from all of them
+                   :prs (list '((number . 50) (state . "MERGED") (url . "https://github.com/o/r/pull/50")
+                                (title . "Old") (body . "") (mergedAt . "2026-01-01T00:00:00Z")
+                                (closingIssuesReferences
+                                 ((number . 49) (url . "https://github.com/o/r/issues/49"))))
+                              '((number . 54) (state . "MERGED") (url . "https://github.com/o/r/pull/54")
+                                (title . "Fit") (body . "DEAL-12345 DEAL-2")
+                                (mergedAt . "2026-03-01T00:00:00Z"))
+                              '((number . 55) (state . "MERGED") (url . "https://github.com/o/r/pull/55")
+                                (title . "Earlier") (body . "") (mergedAt . "2026-02-01T00:00:00Z"))
                               '((number . 57) (state . "OPEN") (url . "https://github.com/o/r/pull/57")
                                 (title . "More") (body . "DEAL-3"))
                               '((number . 60) (state . "OPEN") (url . "file:///etc/passwd")
@@ -1212,6 +1222,13 @@ the full list; RET still visits.  Unknown is a dim ?, none is blank."
              claude-code-ide-session-status--links)
     (pcase-let ((`(,prs ,tickets ,detail) (funcall cells "a")))
       (should (equal (substring-no-properties prs) "#54✓ #57 #60"))
+      ;; Without merge times, the merged PR with the highest number
+      (should (equal (substring-no-properties
+                      (claude-code-ide-session-status--prs-cell
+                       (list :prs (list '((number . 3) (state . "MERGED"))
+                                        '((number . 8) (state . "MERGED"))
+                                        '((number . 9) (state . "OPEN"))))))
+                     "#8✓ #9"))
       (should (equal (get-text-property 0 'claude-code-ide-session-status-url prs)
                      "https://github.com/o/r/pull/54"))
       (should (string-match-p "merged" (get-text-property 0 'help-echo prs)))
@@ -1346,7 +1363,7 @@ EOF
       (should (equal (plist-get entry :repo) "o/r"))
       (should (equal (mapcar (lambda (pr) (alist-get 'number pr)) (plist-get entry :prs)) '(5))))
     (should (equal (claude-code-ide-tests--gh-calls calls)
-                   '("pr list --repo o/r --head feat/links-7 --state all --limit 100 --json number,state,url,title,body,isCrossRepository,closingIssuesReferences")))
+                   '("pr list --repo o/r --head feat/links-7 --state all --limit 100 --json number,state,url,title,body,mergedAt,isCrossRepository,closingIssuesReferences")))
     ;; The next directory; its default branch gets no gh call
     (claude-code-ide-tests--links-done)
     (claude-code-ide-session-status--links-update (list dir main) now)
