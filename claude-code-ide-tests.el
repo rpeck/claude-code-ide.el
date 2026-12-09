@@ -259,6 +259,8 @@ It replaces ~/.claude/ide/, which the CLIs that run on this machine
 read."
   (expand-file-name "ide/" claude-code-ide-tests--run-directory))
 
+(defvar claude-code-ide-session-status--look-up-links)
+
 (defun claude-code-ide-tests--isolate-run (run &rest args)
   "Call RUN with ARGS in a new temporary folder for all shared paths.
 RUN is `ert-run-tests'.  The folder is made before the run and removed
@@ -283,6 +285,9 @@ those of the run."
          (claude-code-ide-mcp-server-coordinator-credential-file nil)
          (claude-code-ide-mcp-config-directory (expand-file-name "mcp-config" dir))
          (claude-code-ide-provider-file (expand-file-name "current-provider" dir))
+         ;; No git or gh lookups of PRs, which would reach GitHub; the
+         ;; tests of the lookups turn them on with a shim gh
+         (claude-code-ide-session-status--look-up-links nil)
          (process-environment
           (append (list (concat "CLAUDE_CONFIG_DIR=" (expand-file-name "claude-config" dir))
                         (concat "CODEX_HOME=" (expand-file-name "codex-home" dir)))

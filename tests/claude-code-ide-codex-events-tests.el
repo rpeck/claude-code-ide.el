@@ -1505,13 +1505,13 @@ A model that is not known shows unknown (acceptance check 9)."
             (should (eq (nth 1 codex-row) 'waiting))
             ;; The waiting Codex instance comes first
             (should (eq (car (car rows)) instance))
-            (should (= (length codex-entry) 7))
+            (should (= (length codex-entry) 9))
             (should (string-match-p "NEEDS ANSWER" (aref codex-entry 0)))
             (should (string-match-p "cci-test-codex-proj" (aref codex-entry 1)))
             (should (equal (aref codex-entry 2) "codex"))
             (should (equal (aref codex-entry 3) "unknown"))
             (should (equal (aref codex-entry 4) "waiting-for-user/approval"))
-            (should (equal (aref codex-entry 6) "Bash: make"))
+            (should (equal (aref codex-entry 8) "Bash: make"))
             ;; A Claude Code session without a known model shows unknown too
             (should (equal (aref cc-entry 2) "claude"))
             (should (equal (aref cc-entry 3) "unknown"))
@@ -1526,7 +1526,8 @@ A model that is not known shows unknown (acceptance check 9)."
           (with-temp-buffer
             (claude-code-ide-session-status-list-mode)
             (should (equal (mapcar #'car (append tabulated-list-format nil))
-                           '("Status" "Session" "Provider" "Model" "State" "For" "Detail"))))
+                           '("Status" "Session" "Provider" "Model" "State" "For" "PRs" "Ticket(s)"
+                             "Detail"))))
           (kill-buffer cc-buffer))
       (claude-code-ide-codex-events-tests--kill-instances)
       (claude-code-ide-tests--clear-processes))))

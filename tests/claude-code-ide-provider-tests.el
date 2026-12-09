@@ -783,12 +783,13 @@ handover fields); docs/session-schema.md describes the files."
               (should (equal (claude-code-ide-session-status--provider-label session) "claude"))
               (should (equal (claude-code-ide-session-status--provider-label bare) "unknown"))
               (dolist (entry entries)
-                (should (= (length (cadr entry)) 7)))
+                (should (= (length (cadr entry)) 9)))
               (should (equal (aref (cadr (assq session entries)) 2) "claude"))
               (with-temp-buffer
                 (claude-code-ide-session-status-list-mode)
                 (should (equal (mapcar #'car (append tabulated-list-format nil))
-                               '("Status" "Session" "Provider" "Model" "State" "For" "Detail")))))
+                               '("Status" "Session" "Provider" "Model" "State" "For" "PRs"
+                                 "Ticket(s)" "Detail")))))
           (dolist (b (list buffer (claude-code-ide-mcp-session-buffer bare)))
             (let ((kill-buffer-hook nil))
               (kill-buffer b)))

@@ -29,7 +29,7 @@ This package integrates coding-agent CLIs with Emacs via the Model Context Proto
 - `claude-code-ide-emacs-tools.el` - Emacs tools: xref, project info, imenu, and `get_capabilities`
 - `claude-code-ide-diagnostics.el` - Flycheck integration
 - `claude-code-ide-session-registry.el` - Session registry: crash-safe JSON state file (schema version 4, in its own `-v4` file; versions 3, 2 and 1 are read and migrated) of started instances, restore and reopen commands, and the handover chain and stages (`claude-code-ide-session-registry-chain-current`, `claude-code-ide-session-registry-chain-ids`)
-- `claude-code-ide-session-status.el` - Live status of each instance of both providers from CLI hooks (working, waiting, idle), the status buffer, the status snapshot, and the file helpers that both providers share
+- `claude-code-ide-session-status.el` - Live status of each instance of both providers from CLI hooks (working, waiting, idle), the status buffer (with the PRs and tickets of each worktree, from `git` and `gh` in the background), the status snapshot, and the file helpers that both providers share
 - `claude-code-ide-transient.el` - Transient menu interface; the header shows the current provider, and `P` toggles it
 - `claude-code-ide-menu-bar.el` - The Agents and Agent Sessions menus of the menu bar, shown by `claude-code-ide-menu-bar-mode` (on by default). The main file loads it as an optional file.
 - `claude-code-ide-debug.el` - Debug logging utilities
@@ -39,7 +39,7 @@ This package integrates coding-agent CLIs with Emacs via the Model Context Proto
 - `claude-code-ide-tests.el` - ERT test suite with mocks (upstream file; it stays at the top level). It loads every `claude-code-ide-*-tests.el` file of its folder and of `tests/`, and puts `tests/` on `load-path`. Each test file must `provide` a feature equal to its file name.
 - `tests/` - The test files of this fork, and their fixtures in `tests/fixtures/`. Do not move or rename a file that upstream (manzaltu/claude-code-ide.el) has, so that PRs to upstream merge without conflicts.
 - `tests/claude-code-ide-session-registry-tests.el` - Session registry tests
-- `tests/claude-code-ide-session-status-tests.el` - Session status tests
+- `tests/claude-code-ide-session-status-tests.el` - Session status tests; the PR lookups run real `git` in temporary repositories and a shim `gh`. The test run turns the lookups off (`claude-code-ide-session-status--look-up-links`), so no other test reaches GitHub.
 - `tests/claude-code-ide-provider-tests.el` - Provider, instance, event, state, and registry file version tests
 - `tests/claude-code-ide-codex-tests.el` - Codex provider tests; process tests run small shell scripts in place of `codex`
 - `tests/claude-code-ide-codex-events-tests.el` - Codex status, status buffer columns, status snapshot, and shared status file helper tests

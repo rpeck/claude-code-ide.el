@@ -1891,19 +1891,20 @@ means that this Emacs reports no instances."
        ((< seconds 3600) (format "%dm" (/ seconds 60)))
        (t (format "%dh" (/ seconds 3600)))))))
 
-(defvar claude-code-ide-session-status--label-map
+(defun claude-code-ide-session-status--click-map (command)
+  "Return a keymap in which a click with mouse-1 or mouse-2 runs COMMAND."
   (let ((map (make-sparse-keymap)))
-    (define-key map [mouse-1] #'claude-code-ide-session-status-visit-click)
-    (define-key map [mouse-2] #'claude-code-ide-session-status-visit-click)
-    map)
+    (define-key map [mouse-1] command)
+    (define-key map [mouse-2] command)
+    map))
+
+(defvar claude-code-ide-session-status--label-map
+  (claude-code-ide-session-status--click-map #'claude-code-ide-session-status-visit-click)
   "Keymap of a status label: a click goes to the session of the line.")
 
 (defvar claude-code-ide-session-status--copy-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [mouse-1] #'claude-code-ide-session-status-copy-click)
-    (define-key map [mouse-2] #'claude-code-ide-session-status-copy-click)
-    map)
-  "Keymap of a Session cell: a click copies the full name of the session.")
+  (claude-code-ide-session-status--click-map #'claude-code-ide-session-status-copy-click)
+  "Keymap of a Session or Ticket(s) cell: a click copies its full text.")
 
 (defconst claude-code-ide-session-status--session-width 30
   "Width of the Session column; longer names are cut.")
@@ -1916,14 +1917,14 @@ See `claude-code-ide-session-status--fit-columns'.")
   "Alist of column index -> alist of (DISPLAY-WIDTH . TIME LAST SHOWN).")
 
 (defun claude-code-ide-session-status--fit-columns (entries now)
-  "Size the Provider, Model and State columns to their widest value of late.
+  "Size the Provider, Model, State and PRs columns to their widest value of late.
 Record the width of each such cell of ENTRIES at NOW.  A column is as
 wide as its header or its widest value of the last
 `claude-code-ide-session-status--width-window' seconds, so it grows at
 once and shrinks only when the wider values aged out.  Return non-nil
 when a width changed."
   (let ((changed nil))
-    (dolist (column '(2 3 4) changed)
+    (dolist (column '(2 3 4 6) changed)
       (let ((seen (alist-get column claude-code-ide-session-status--widths))
             (spec (aref tabulated-list-format column)))
         (dolist (entry entries)
@@ -2023,6 +2024,321 @@ display name, else the project name."
                                 (abbreviate-file-name directory))
                         'face 'shadow))))
 
+;;; PRs and tickets of a worktree
+
+(defcustom claude-code-ide-session-status-ticket-prefixes nil
+  "Prefixes of Jira-style ticket keys, such as (\"DEAL\").
+The Ticket(s) column of the status buffer shows each key PREFIX-NUMBER
+of the branch name and of the titles and bodies of its PRs.  Without
+prefixes, it shows only GitHub issues."
+  :type '(repeat string)
+  :group 'claude-code-ide)
+
+(defconst claude-code-ide-session-status--links-check-after 30
+  "Seconds after which the status buffer reads the branch of a worktree again.")
+
+(defconst claude-code-ide-session-status--links-fetch-after 300
+  "Seconds after which it fetches the PRs of a branch again, also after a failure.")
+
+(defconst claude-code-ide-session-status--links-time-limit 60
+  "Seconds that one lookup may take; then it ends, and its PRs are unknown.")
+
+(defconst claude-code-ide-session-status--tickets-width 11
+  "Width of the Ticket(s) column; a longer list is cut.")
+
+(defvar claude-code-ide-session-status--look-up-links t
+  "Non-nil means that the status buffer looks up PRs and tickets.")
+
+(defvar claude-code-ide-session-status--links (make-hash-table :test 'equal)
+  "Directory -> plist of its worktree: :checked :branch :repo :fetched :prs.
+:prs is a list of PRs (alists from gh), or `unknown'.")
+
+(defvar claude-code-ide-session-status--links-process nil
+  "Process of the lookup that runs, or nil.  One lookup runs at a time.")
+
+(defvar claude-code-ide-session-status--links-deadline 0
+  "Time at which the running lookup ends.")
+
+(defconst claude-code-ide-session-status--git-script
+  "command -v git >/dev/null || exit 1
+git rev-parse --git-dir >/dev/null 2>&1 || exit 0
+b=$(git symbolic-ref --short -q HEAD)
+d=$(git symbolic-ref --short -q refs/remotes/origin/HEAD)
+u=$(git remote get-url origin 2>/dev/null)
+printf '%s\\n%s\\n%s\\n' \"$b\" \"${d#origin/}\" \"$u\""
+  "Shell script that prints the branch, the default branch and the origin URL.
+It prints nothing outside a Git tree, and fails without git.")
+
+(defun claude-code-ide-session-status--run-async (command dir callback &optional environment)
+  "Run COMMAND in DIR without a wait, and return its process, or nil.
+CALLBACK gets the output and the process: the output is nil when
+COMMAND fails or is ended, and the process is nil when COMMAND cannot
+start.  ENVIRONMENT is a list of VAR=VALUE added to the environment."
+  (let* ((default-directory dir)
+         (process-environment (append environment process-environment))
+         (buffer (generate-new-buffer " *claude-code-ide-links*"))
+         (errors (generate-new-buffer " *claude-code-ide-links-errors*"))
+         (finish (lambda (output process)
+                   (let ((kill-buffer-query-functions nil))
+                     (mapc #'kill-buffer (list buffer errors)))
+                   (funcall callback output process))))
+    (condition-case nil
+        (let ((process
+               (make-process
+                :name "claude-code-ide-links" :buffer buffer :command command
+                :connection-type 'pipe :noquery t :stderr errors :coding 'utf-8
+                :sentinel (lambda (process _event)
+                            (when (and (not (process-live-p process)) (buffer-live-p buffer))
+                              (funcall finish
+                                       (and (eq (process-status process) 'exit)
+                                            (eql 0 (process-exit-status process))
+                                            (with-current-buffer buffer (buffer-string)))
+                                       process))))))
+          ;; The error output has its own pipe process; it must not ask
+          ;; at the kill of its buffer
+          (when-let* ((pipe (get-buffer-process errors)))
+            (set-process-query-on-exit-flag pipe nil))
+          process)
+      (error (funcall finish nil nil) nil))))
+
+(defun claude-code-ide-session-status--github-repo (url)
+  "Return OWNER/NAME of the GitHub remote URL, or nil for another host."
+  (and url
+       (string-match "\\`\\(?:[a-z+]+://\\)?\\(?:[^@/]+@\\)?github\\.com[:/]\\([^/]+/[^/]+?\\)\\(?:\\.git\\)?/?\\'"
+                     url)
+       (match-string 1 url)))
+
+(defun claude-code-ide-session-status--valid-pr-p (pr)
+  "Return non-nil when PR, from gh, has the fields of the cells, of their types."
+  (and (consp pr)
+       (integerp (alist-get 'number pr))
+       (member (alist-get 'state pr) '("OPEN" "MERGED" "CLOSED"))
+       (cl-every (lambda (key) (let ((value (alist-get key pr))) (or (null value) (stringp value))))
+                 '(url title body mergedAt))
+       (listp (alist-get 'closingIssuesReferences pr))
+       (cl-every (lambda (issue) (and (consp issue)
+                                      (integerp (alist-get 'number issue))
+                                      (stringp (alist-get 'url issue))))
+                 (alist-get 'closingIssuesReferences pr))))
+
+(defun claude-code-ide-session-status--parse-prs (output)
+  "Return the open and merged PRs in the gh JSON OUTPUT by number, or `unknown'.
+PRs from other repositories (forks) with the same branch name are left
+out.  OUTPUT of another shape is `unknown' too."
+  (condition-case nil
+      (let ((prs (claude-code-ide-session-status--parse-json output)))
+        ;; {} and null parse to nil as well; only an array is a list of PRs
+        (unless (and (string-match-p "\\`[[:space:]]*\\[" output)
+                     (listp prs)
+                     (cl-every #'claude-code-ide-session-status--valid-pr-p prs))
+          (error "Not a list of PRs"))
+        (sort (cl-remove-if (lambda (pr) (or (equal (alist-get 'state pr) "CLOSED")
+                                             (alist-get 'isCrossRepository pr)))
+                            prs)
+              (lambda (a b) (< (alist-get 'number a) (alist-get 'number b)))))
+    (error 'unknown)))
+
+(defun claude-code-ide-session-status--tickets (branch repo prs)
+  "Return the tickets of BRANCH and its PRS in REPO, sorted, without duplicates.
+Keys of `claude-code-ide-session-status-ticket-prefixes' count in the
+branch name and in the titles and bodies of the PRs, without case.  A
+GitHub issue is a whole number between /, - or _ of the rest of the
+branch name, or an issue in REPO that a PR closes."
+  (let ((case-fold-search t)
+        (texts (cons (or branch "")
+                     (mapcan (lambda (pr) (list (or (alist-get 'title pr) "") (or (alist-get 'body pr) "")))
+                             prs)))
+        (tickets nil))
+    ;; Word bounds of the standard syntax, whatever the current buffer
+    (with-syntax-table (standard-syntax-table)
+      (dolist (prefix claude-code-ide-session-status-ticket-prefixes)
+        (let ((regexp (concat "\\<" (regexp-quote prefix) "-[0-9]+\\>")))
+          (dolist (text texts)
+            (let ((start 0))
+              (while (string-match regexp text start)
+                (push (upcase (match-string 0 text)) tickets)
+                (setq start (match-end 0)))))
+          ;; The number of a key is no GitHub issue
+          (when branch
+            (setq branch (replace-regexp-in-string regexp "" branch t t))))))
+    ;; shortcut: a number in a branch name is taken as an issue, so
+    ;; fix/emacs-31 gives #31; an agent that sets its tickets would fix that
+    (dolist (part (and branch (split-string branch "[/_-]")))
+      (when (string-match-p "\\`[0-9]+\\'" part)
+        (push (concat "#" part) tickets)))
+    (dolist (pr prs)
+      (dolist (issue (alist-get 'closingIssuesReferences pr))
+        (when (string-prefix-p (format "https://github.com/%s/issues/" repo)
+                               (or (alist-get 'url issue) ""))
+          (push (format "#%d" (alist-get 'number issue)) tickets))))
+    (sort (delete-dups tickets) #'string-version-lessp)))
+
+(defun claude-code-ide-session-status--links-owned (function)
+  "Return a callback for `--run-async' that calls FUNCTION with the output.
+It acts only for the process in the slot of the lookup, and frees the
+slot first; a process can end some time before its sentinel runs, so
+the slot, not the process state, says whether a lookup runs."
+  (lambda (output process)
+    (when (eq process claude-code-ide-session-status--links-process)
+      (setq claude-code-ide-session-status--links-process nil)
+      (funcall function output))))
+
+(defun claude-code-ide-session-status--links-stop ()
+  "End the lookup in the slot, if any, and free the slot."
+  (let (process)
+    (while (setq process claude-code-ide-session-status--links-process)
+      ;; This runs its sentinel, which records the result; a git stage
+      ;; that had just ended can start gh in the slot
+      (delete-process process)
+      (when (eq process claude-code-ide-session-status--links-process)
+        (setq claude-code-ide-session-status--links-process nil)))))
+
+(defun claude-code-ide-session-status--links-forget ()
+  "End the lookup in the slot, and forget all lookups.
+A new status buffer looks them up afresh."
+  (claude-code-ide-session-status--links-stop)
+  (clrhash claude-code-ide-session-status--links))
+
+(defun claude-code-ide-session-status--links-update (dirs now)
+  "Start the lookup of a directory of DIRS that is due at NOW.
+That is one never looked up, else the one checked longest ago, so each
+gets its turn.  It does not wait.  One lookup runs at a time; one that
+runs past `claude-code-ide-session-status--links-time-limit' is ended.
+A remote directory has no PRs and tickets."
+  (if claude-code-ide-session-status--links-process
+      (when (> now claude-code-ide-session-status--links-deadline)
+        (claude-code-ide-session-status--links-stop))
+    (when-let* ((checked (lambda (dir)
+                           (or (plist-get (gethash dir claude-code-ide-session-status--links) :checked)
+                               0)))
+                (dir (seq-reduce
+                      (lambda (best dir)
+                        (if (and (>= (- now (funcall checked dir))
+                                     claude-code-ide-session-status--links-check-after)
+                                 (or (null best) (< (funcall checked dir) (funcall checked best))))
+                            dir
+                          best))
+                      dirs nil)))
+      (if (file-remote-p dir)
+          (puthash dir (list :checked now :prs nil) claude-code-ide-session-status--links)
+        (setq claude-code-ide-session-status--links-deadline
+              (+ now claude-code-ide-session-status--links-time-limit))
+        (setq claude-code-ide-session-status--links-process
+              (claude-code-ide-session-status--run-async
+               (list "sh" "-c" claude-code-ide-session-status--git-script) dir
+               (claude-code-ide-session-status--links-owned
+                (lambda (output) (claude-code-ide-session-status--links-checked dir output now)))))))))
+
+(defun claude-code-ide-session-status--links-checked (dir output now)
+  "Store the branch of DIR from the git OUTPUT of a lookup that started at NOW.
+Then fetch its PRs when they are due: for a new branch or repository,
+or after `claude-code-ide-session-status--links-fetch-after' seconds.
+No branch, the default branch, or no GitHub repository has no PRs.
+Without OUTPUT (git failed), the entry keeps what it knew."
+  (let ((old (gethash dir claude-code-ide-session-status--links)))
+    (if (null output)
+        (puthash dir (if old (plist-put old :checked now) (list :checked now :prs 'unknown))
+                 claude-code-ide-session-status--links)
+      (pcase-let* ((`(,branch ,default ,url) (split-string output "\n"))
+                   (branch (and branch (not (string-empty-p branch)) branch))
+                   (repo (claude-code-ide-session-status--github-repo url))
+                   (same (and old
+                              (equal branch (plist-get old :branch))
+                              (equal repo (plist-get old :repo))))
+                   (fetched (and same (plist-get old :fetched)))
+                   (entry (list :checked now :branch branch :repo repo :fetched fetched
+                                :prs (if same (plist-get old :prs) 'unknown))))
+        (puthash dir entry claude-code-ide-session-status--links)
+        (cond
+         ((or (null branch) (null repo)
+              (member branch (if (member default '(nil "")) '("main" "master") (list default))))
+          (plist-put entry :prs nil))
+         ((and fetched (< (- now fetched) claude-code-ide-session-status--links-fetch-after)))
+         (t
+          (if-let* ((gh (executable-find "gh")))
+              (setq claude-code-ide-session-status--links-process
+                    (claude-code-ide-session-status--run-async
+                     ;; shortcut: a branch with more than 100 PRs shows only 100 of them
+                     (list gh "pr" "list" "--repo" repo "--head" branch "--state" "all" "--limit" "100"
+                           "--json"
+                           "number,state,url,title,body,mergedAt,isCrossRepository,closingIssuesReferences")
+                     dir
+                     (claude-code-ide-session-status--links-owned
+                      (lambda (output)
+                        (plist-put entry :prs (claude-code-ide-session-status--parse-prs output))
+                        (plist-put entry :fetched now)))
+                     '("GH_PROMPT_DISABLED=1" "GH_NO_UPDATE_NOTIFIER=1")))
+            (plist-put entry :prs 'unknown)
+            (plist-put entry :fetched now))))))))
+
+(defvar claude-code-ide-session-status--url-map
+  (claude-code-ide-session-status--click-map #'claude-code-ide-session-status-open-click)
+  "Keymap of a PR: a click opens it in the browser.")
+
+(defun claude-code-ide-session-status--copy-cell (shown full)
+  "Return SHOWN with FULL as its tooltip, and a click that copies FULL."
+  (propertize shown 'help-echo full 'claude-code-ide-session-status-copy full
+              'mouse-face 'highlight 'follow-link t
+              'keymap claude-code-ide-session-status--copy-map))
+
+(defun claude-code-ide-session-status--unknown-cell (entry)
+  "Return the dim ? of a cell that the lookup ENTRY (nil: none yet) does not know."
+  (propertize "?" 'face 'shadow
+              'help-echo (if entry
+                             "Unknown: git or gh failed, or gh is missing, too old or not logged in"
+                           "PRs and tickets: not looked up yet")))
+
+(defun claude-code-ide-session-status--prs-cell (entry)
+  "Return the PRs cell of the lookup ENTRY of a worktree.
+It shows the open PRs and only the newest merged one (by merge time),
+with a ✓, so that a branch with many merged PRs keeps a narrow column.
+The tickets still come from all of them."
+  (let* ((prs (plist-get entry :prs))
+         (merged-p (lambda (pr) (equal (alist-get 'state pr) "MERGED")))
+         (newest (and (listp prs)
+                      (seq-reduce (lambda (best pr)
+                                    ;; On equal times the later PR (by number) wins
+                                    (if (and (funcall merged-p pr)
+                                             (or (null best)
+                                                 (not (string< (or (alist-get 'mergedAt pr) "")
+                                                               (or (alist-get 'mergedAt best) "")))))
+                                        pr
+                                      best))
+                                  prs nil))))
+    (if (or (null entry) (eq prs 'unknown))
+        (claude-code-ide-session-status--unknown-cell entry)
+      (mapconcat (lambda (pr)
+                   (let* ((number (alist-get 'number pr))
+                          (state (alist-get 'state pr))
+                          (url (alist-get 'url pr))
+                          (help (format "#%d %s: %s" number (downcase state) (alist-get 'title pr))))
+                     (apply #'propertize (format "#%d%s" number (if (equal state "MERGED") "✓" ""))
+                            ;; Only a web address is a link
+                            (if (and url (string-prefix-p "https://" url))
+                                (list 'help-echo (concat help "\nmouse-1: open it in the browser")
+                                      'claude-code-ide-session-status-url url
+                                      'mouse-face 'highlight 'follow-link t
+                                      'keymap claude-code-ide-session-status--url-map)
+                              (list 'help-echo help)))))
+                 (cl-remove-if (lambda (pr) (and (funcall merged-p pr) (not (eq pr newest)))) prs)
+                 " "))))
+
+(defun claude-code-ide-session-status--tickets-cell (entry)
+  "Return the Ticket(s) cell of the lookup ENTRY of a worktree.
+The tickets of the branch show also while its PRs are unknown."
+  (let* ((prs (plist-get entry :prs))
+         (tickets (claude-code-ide-session-status--tickets
+                   (plist-get entry :branch) (plist-get entry :repo) (and (listp prs) prs))))
+    (cond
+     (tickets
+      (let ((full (string-join tickets ", ")))
+        (claude-code-ide-session-status--copy-cell
+         (truncate-string-to-width full claude-code-ide-session-status--tickets-width nil nil "…")
+         full)))
+     ((or (null entry) (eq prs 'unknown))
+      (claude-code-ide-session-status--unknown-cell entry))
+     (t ""))))
+
 (defun claude-code-ide-session-status--entries (rows now)
   "Return the `tabulated-list-entries' for ROWS at NOW, grouped by project.
 Each group starts with a header entry whose id is the group."
@@ -2030,10 +2346,12 @@ Each group starts with a header entry whose id is the group."
          (mapcar
           (lambda (group)
             (cons (list group (vector (claude-code-ide-session-status--group-header group)
-                                      "" "" "" "" "" ""))
+                                      "" "" "" "" "" "" "" ""))
                   (mapcar (lambda (row)
                             (pcase-let* ((`(,item ,state ,since ,detail ,common) row)
-                                         (`(,label ,face) (alist-get state claude-code-ide-session-status--labels)))
+                                         (`(,label ,face) (alist-get state claude-code-ide-session-status--labels))
+                                         (links (gethash (claude-code-ide-session-status--item-project-dir item)
+                                                         claude-code-ide-session-status--links)))
                               (list item
                                     (vector (propertize label
                                                         'face face
@@ -2042,17 +2360,17 @@ Each group starts with a header entry whose id is the group."
                                                         'follow-link t
                                                         'keymap claude-code-ide-session-status--label-map)
                                             (let ((name (claude-code-ide-session-status--session-label item)))
-                                              (propertize (truncate-string-to-width
-                                                           (concat "  " name)
-                                                           claude-code-ide-session-status--session-width nil nil "…")
-                                                          'help-echo name
-                                                          'mouse-face 'highlight
-                                                          'follow-link t
-                                                          'keymap claude-code-ide-session-status--copy-map))
+                                              (claude-code-ide-session-status--copy-cell
+                                               (truncate-string-to-width
+                                                (concat "  " name)
+                                                claude-code-ide-session-status--session-width nil nil "…")
+                                               name))
                                             (claude-code-ide-session-status--provider-label item)
                                             (claude-code-ide-session-status--model-label item)
                                             (claude-code-ide-session-status--format-state common)
                                             (claude-code-ide-session-status--age since now)
+                                            (claude-code-ide-session-status--prs-cell links)
+                                            (claude-code-ide-session-status--tickets-cell links)
                                             (or detail "")))))
                           (claude-code-ide-session-status--group-rows group))))
           (claude-code-ide-session-status--group-by-project rows))))
@@ -2113,7 +2431,7 @@ saw (both rotated), all their lines count as new."
                              count (if (= count 1) "" "s")
                              (claude-code-ide-session-status--hook-limit))
                      'face 'warning)
-                    "" "" "" "" "" "")))))
+                    "" "" "" "" "" "" "" "")))))
 
 (defun claude-code-ide-session-status-show-dropped ()
   "Show the error log of the status hooks, and mark its lines as seen.
@@ -2164,11 +2482,15 @@ the line, or of the first session at a quota limit.
                 (list "Model" 0 nil :pad-right 2)
                 (list "State" 0 nil :pad-right 2)
                 '("For" 5 nil :right-align t)
+                (list "PRs" 0 nil :pad-right 2)
+                (list "Ticket(s)" claude-code-ide-session-status--tickets-width nil :pad-right 2)
                 '("Detail" 0 nil)))
   (setq tabulated-list-sort-key nil)
   (setq tabulated-list-padding claude-code-ide-session-status-indent)
   (setq-local tabulated-list-printer #'claude-code-ide-session-status--print-entry)
   (add-hook 'tabulated-list-revert-hook #'claude-code-ide-session-status--refresh nil t)
+  ;; Without the buffer, no one waits for a lookup
+  (add-hook 'kill-buffer-hook #'claude-code-ide-session-status--links-forget nil t)
   (claude-code-ide-session-status--fit-columns nil (float-time))
   (tabulated-list-init-header))
 
@@ -2190,7 +2512,12 @@ the line, or of the first session at a quota limit.
           (setq claude-code-ide-session-status--widths nil))
         (when (claude-code-ide-session-status--fit-columns tabulated-list-entries now)
           (tabulated-list-init-header))
-        (tabulated-list-print t))
+        (tabulated-list-print t)
+        ;; Here, so that the directories are those of the cells
+        (when claude-code-ide-session-status--look-up-links
+          (claude-code-ide-session-status--links-update
+           (mapcar (lambda (row) (claude-code-ide-session-status--item-project-dir (car row))) rows)
+           now)))
       (dolist (window (get-buffer-window-list buffer nil t))
         (when (window-parameter window 'window-side)
           (fit-window-to-buffer window claude-code-ide-session-status-max-height))))
@@ -2229,11 +2556,21 @@ clipboard that fails leaves the kill ring filled."
   (message "Copied: %s" text))
 
 (defun claude-code-ide-session-status-copy-click (event)
-  "Copy the full name of the session whose Session cell the mouse EVENT clicked."
+  "Copy the full text of the cell that the mouse EVENT clicked.
+That is the name of a session, or its list of tickets."
   (interactive "e")
   (mouse-set-point event)
-  (when-let* ((item (tabulated-list-get-id)))
-    (claude-code-ide-session-status--copy (claude-code-ide-session-status--session-label item))))
+  (when-let* ((text (get-text-property (point) 'claude-code-ide-session-status-copy)))
+    (claude-code-ide-session-status--copy text)))
+
+(defun claude-code-ide-session-status-open-click (event)
+  "Open the PR that the mouse EVENT clicked in the browser."
+  (interactive "e")
+  (mouse-set-point event)
+  (let ((url (get-text-property (point) 'claude-code-ide-session-status-url)))
+    ;; Only a web address, whatever gh gives
+    (when (and (stringp url) (string-prefix-p "https://" url))
+      (browse-url url))))
 
 (defun claude-code-ide-session-status-visit-click (event)
   "Go to the session whose status label the mouse EVENT clicked."
