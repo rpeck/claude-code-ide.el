@@ -84,8 +84,8 @@ A result whose owner is not known, or whose submit failed, waits in the state `e
 
 ### After a handover
 
-- At each submit and each check, Emacs looks up the current owner with `(claude-code-ide-session-registry-chain-current OWNER)`, when that function exists. It returns the instance ID of the current leg of the chain, or nil.
-  - The handover (`feat/handover`) provides the function. Without it, the result goes to the owner.
+- At each submit and each check, Emacs looks up the current owner with `(claude-code-ide-control-chain-current OWNER)`, the same lookup as the inbox. It returns the instance ID of the current leg of the chain.
+  - It follows the chain only while `claude-code-ide-session-registry-mode` is on. Otherwise, the result goes to the owner.
 - After its commit, the handover moves the queued prompts of the inbox (`claude-code-ide-control-move-inbox`). The record of the source becomes final, `rejected` with the reason `handed-over`, and the target gets a queued copy with the same request ID.
   - That reason is not a rejection of the review. The review looks up the current owner and tracks the copy there. When the current owner has no copy, the review submits the result there.
   - When the chain does not name the new instance yet, the review stays `submitted` and the next check looks again.

@@ -352,7 +352,7 @@ A session without an instance keeps its old URL and gets no secret."
       ;; Header (the default)
       (let ((server (claude-code-ide-mcp-routing-tests--server-config
                      (claude-code-ide-mcp-server-get-config "cci-test-key-a"))))
-        (should (equal (alist-get 'url server) "http://localhost:4242/mcp/cci-test-inst-a"))
+        (should (equal (alist-get 'url server) "http://127.0.0.1:4242/mcp/cci-test-inst-a"))
         (should (equal (alist-get 'X-Emacs-MCP-Instance-Secret (alist-get 'headers server))
                        secret)))
       ;; Path
@@ -360,14 +360,14 @@ A session without an instance keeps its old URL and gets no secret."
              (server (claude-code-ide-mcp-routing-tests--server-config
                       (claude-code-ide-mcp-server-get-config "cci-test-key-a"))))
         (should (equal (alist-get 'url server)
-                       (concat "http://localhost:4242/mcp/cci-test-inst-a/" secret)))
+                       (concat "http://127.0.0.1:4242/mcp/cci-test-inst-a/" secret)))
         (should-not (alist-get 'headers server))))
     ;; A session without an instance, as a user configuration makes it
     (claude-code-ide-mcp-server-register-session "cci-test-cowork" cci-test-dir nil)
     (should-not (claude-code-ide-mcp-routing-tests--secret "cci-test-cowork"))
     (let ((server (claude-code-ide-mcp-routing-tests--server-config
                    (claude-code-ide-mcp-server-get-config "cci-test-cowork"))))
-      (should (equal (alist-get 'url server) "http://localhost:4242/mcp/cci-test-cowork"))
+      (should (equal (alist-get 'url server) "http://127.0.0.1:4242/mcp/cci-test-cowork"))
       (should-not (alist-get 'headers server)))))
 
 (ert-deftest claude-code-ide-mcp-routing-test-secret-checked ()

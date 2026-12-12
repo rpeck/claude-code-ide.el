@@ -119,7 +119,7 @@ NATIVE-ID is its native ID, or `unknown'.  Its generation is 1."
 (defun claude-code-ide-codex-tests--mcp-words ()
   "Return the MCP words of a command, with the header of the stub advice."
   (let ((variable (claude-code-ide-codex-tests--variable)))
-    (list "-c" "mcp_servers.emacs_tools.url=\"http://localhost:40001/mcp/cci-test-sess\""
+    (list "-c" "mcp_servers.emacs_tools.url=\"http://127.0.0.1:40001/mcp/cci-test-sess\""
           "-c" (format "mcp_servers.emacs_tools.env_http_headers={\"X-Emacs-MCP-Token\"=\"%s\"}"
                        variable)
           "-c" (format "shell_environment_policy.exclude=[\"%s\"]" variable)
@@ -412,7 +412,7 @@ The wait ends after `claude-code-ide-tests--wait-limit' seconds."
                  (lambda (_) (error "Must not read the config"))))
         (let ((setup (claude-code-ide-codex--mcp-setup (claude-code-ide-codex-tests--instance))))
           (should (equal (plist-get setup :args)
-                         '("-c" "mcp_servers.emacs_tools.url=\"http://localhost:40001/mcp/cci-test-sess\""
+                         '("-c" "mcp_servers.emacs_tools.url=\"http://127.0.0.1:40001/mcp/cci-test-sess\""
                            "-c" "mcp_servers.emacs_tools.default_tools_approval_mode=\"prompt\""
                            "-c" "mcp_servers.emacs_tools.tools.claude-code-ide-mcp-project-info.approval_mode=\"approve\"")))
           (should-not (plist-get setup :environment))))
@@ -689,7 +689,7 @@ tools.  A readable exclude list keeps the credential in a variable."
                                  '("codex" "--no-daemon" "--no-alt-screen")))
                   (should-not (member "--cc-only" codex-words))
                   ;; Each command names its own MCP session
-                  (should (member (format "mcp_servers.emacs_tools.url=\"http://localhost:40001/mcp/%s\""
+                  (should (member (format "mcp_servers.emacs_tools.url=\"http://127.0.0.1:40001/mcp/%s\""
                                           (claude-code-ide-mcp-session-session-id (car codex)))
                                   codex-words))
                   (should-not (string-match-p

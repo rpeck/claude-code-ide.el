@@ -1128,6 +1128,33 @@ so values that come and go do not make the columns jump."
               (should (= (nth 1 (aref tabulated-list-format 3)) (string-width "Model")))))
         (kill-buffer buffer)))))
 
+(ert-deftest claude-code-ide-test-status-unknown-state ()
+  "A row whose state has no rank sorts last, and the buffer still shows it.
+A status record of an older version, kept over a reload, can give such
+a state."
+  (claude-code-ide-tests--with-status
+    (with-temp-buffer
+      (let ((old (make-claude-code-ide-mcp-session :buffer (current-buffer)))
+            (new (make-claude-code-ide-mcp-session :buffer (current-buffer))))
+        (cl-letf (((symbol-function 'claude-code-ide-mcp--active-sessions) (lambda () (list old new)))
+                  ((symbol-function 'claude-code-ide-instance-of-session) #'ignore)
+                  ((symbol-function 'claude-code-ide-instances) #'ignore)
+                  ((symbol-function 'claude-code-ide-session-status--claude-row)
+                   (lambda (session _now)
+                     (list session (if (eq session old) 'cci-test-old-state 'idle) 1.0 nil nil))))
+          (should (equal (mapcar #'car (claude-code-ide-session-status--rows 10.0)) (list new old))))))
+    (let* ((rows (list (list (claude-code-ide-instance-create :id "cci-test-unknown" :provider 'claude)
+                             'cci-test-old-state nil nil nil)))
+           (buffer (claude-code-ide-tests--status-list
+                    rows claude-code-ide-session-status--buffer-name)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'claude-code-ide-session-status--rows)
+                     (lambda (&optional _now) rows)))
+            (claude-code-ide-session-status--refresh)
+            (with-current-buffer buffer
+              (should (string-match-p "CCI-TEST-OLD-STATE" (buffer-string)))))
+        (kill-buffer buffer)))))
+
 ;;; PRs and tickets
 
 (ert-deftest claude-code-ide-test-status-links-parse ()

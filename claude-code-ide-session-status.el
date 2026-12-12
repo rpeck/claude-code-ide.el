@@ -1709,8 +1709,9 @@ oldest first within a state."
                   (claude-code-ide-instances))))))
     (sort rows
           (lambda (a b)
-            (let ((rank-a (alist-get (nth 1 a) claude-code-ide-session-status--rank))
-                  (rank-b (alist-get (nth 1 b) claude-code-ide-session-status--rank)))
+            ;; An unknown state (an old status record kept over a reload) goes last
+            (let ((rank-a (alist-get (nth 1 a) claude-code-ide-session-status--rank most-positive-fixnum))
+                  (rank-b (alist-get (nth 1 b) claude-code-ide-session-status--rank most-positive-fixnum)))
               (if (/= rank-a rank-b)
                   (< rank-a rank-b)
                 (< (or (nth 2 a) now) (or (nth 2 b) now))))))))
@@ -2349,7 +2350,9 @@ Each group starts with a header entry whose id is the group."
                                       "" "" "" "" "" "" "" ""))
                   (mapcar (lambda (row)
                             (pcase-let* ((`(,item ,state ,since ,detail ,common) row)
-                                         (`(,label ,face) (alist-get state claude-code-ide-session-status--labels))
+                                         (`(,label ,face) (or (alist-get state claude-code-ide-session-status--labels)
+                                                              (list (upcase (format "%s" state))
+                                                                    'claude-code-ide-session-status-quiet)))
                                          (links (gethash (claude-code-ide-session-status--item-project-dir item)
                                                          claude-code-ide-session-status--links)))
                               (list item

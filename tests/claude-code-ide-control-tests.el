@@ -657,6 +657,46 @@ A `timeout' stays sent: Codex may have stored it."
         (funcall finish 'failed)
         (should (eq (plist-get (funcall status) :result) 'delivered))))))
 
+(ert-deftest claude-code-ide-test-control-failed-queue-gives-up ()
+  "A prompt whose `codex queue' command fails each time becomes final.
+Each failure makes the prompt wait before the next try.  After
+`claude-code-ide-control--max-send-failures' failures, the record is
+`rejected' with the reason `send-failed', and no retry sends it again."
+  (claude-code-ide-tests--with-control
+    (let ((results nil))
+      (setf (claude-code-ide-provider-submit-prompt (claude-code-ide-get-provider 'cci-test-stub))
+            (lambda (instance text)
+              (push (list (claude-code-ide-instance-id instance) text)
+                    claude-code-ide-tests--control-sent)
+              (car (push (list :status 'queued :thread "cci-test-t" :outcome 'pending
+                               :message-id 'unknown :exit nil)
+                         results))))
+      (let* ((instance (claude-code-ide-tests--control-add "cci-test-a" "proj" 'idle))
+             (fail (lambda ()
+                     (let ((result (car results)))
+                       (plist-put result :outcome 'failed)
+                       (plist-put result :exit 1)
+                       (claude-code-ide--run-session-hook
+                        'claude-code-ide-codex-queue-functions instance result))))
+             (status (lambda () (claude-code-ide-control-request-status "cci-test-a" "q1"))))
+        (claude-code-ide-control-submit "cci-test-a" "cci-test-q" :request-id "q1")
+        ;; After a failure, the prompt waits before the next try
+        (let ((claude-code-ide-control-retry-interval 600))
+          (funcall fail)
+          (should-not (claude-code-ide-control-deliver-pending "cci-test-a")))
+        (let ((claude-code-ide-control-retry-interval 0))
+          (should (equal (claude-code-ide-control-deliver-pending "cci-test-a") "q1"))
+          (dotimes (_ (- claude-code-ide-control--max-send-failures 2))
+            (funcall fail)
+            (should (eq (plist-get (funcall status) :result) 'queued))
+            (should (equal (claude-code-ide-control-deliver-pending "cci-test-a") "q1"))))
+        (funcall fail)
+        (should (eq (plist-get (funcall status) :result) 'rejected))
+        (should (eq (plist-get (funcall status) :reason) 'send-failed))
+        (should-not (claude-code-ide-control-deliver-pending "cci-test-a"))
+        (should (= (length claude-code-ide-tests--control-sent)
+                   claude-code-ide-control--max-send-failures))))))
+
 (ert-deftest claude-code-ide-test-control-generation-check ()
   "Stop and submit with :generation refuse a later launch of the instance ID."
   (claude-code-ide-tests--with-control
