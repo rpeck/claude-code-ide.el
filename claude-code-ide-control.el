@@ -305,12 +305,13 @@ is on, because otherwise its file is not kept up to date."
               (claude-code-ide-instances)))
 
 (cl-defun claude-code-ide-control-resume (instance-id &key prompt directory native-id provider
-                                                     interactive)
+                                                     interactive name)
   "Start the instance INSTANCE-ID again and resume its conversation.
 The session registry gives the directory, the provider and the native
 ID of the instance.  Without a registry entry, DIRECTORY, NATIVE-ID
-and PROVIDER give them; when another live instance of this Emacs runs
-NATIVE-ID, the result is an error with the reason `native-id-running'.
+and PROVIDER give them, and NAME the instance name; when another live
+instance of this Emacs runs NATIVE-ID, the result is an error with the
+reason `native-id-running'.
 PROMPT is the first message.  INTERACTIVE non-nil marks a start that
 the user asked for now, which may ask the user (the `interactive' slot
 of the start spec).  The instance keeps its instance ID and gets the
@@ -354,6 +355,7 @@ next launch generation.  The result is that of
           nil nil
           (claude-code-ide-start-spec-create
            :directory (file-name-as-directory (expand-file-name directory))
+           :instance-name name
            :resume-id native-id
            :prompt prompt
            :provider provider

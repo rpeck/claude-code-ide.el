@@ -820,10 +820,17 @@ since the epoch."
     (/ (string-to-number (concat (match-string 1 native-id) (match-string 2 native-id)) 16)
        1000.0)))
 
-(defun claude-code-ide-codex--rollout-regexp (native-id)
+(defun claude-code-ide-codex--rollout-regexp (&optional native-id)
   "Return the regexp of the name of the rollout file of NATIVE-ID.
-The name is rollout-, the start time, -, the full native ID, .jsonl."
-  (concat "\\`rollout-[0-9-]+T[0-9-]+-" (regexp-quote native-id) "\\.jsonl\\'"))
+The name is rollout-, the start time, -, the full native ID, .jsonl.
+Without NATIVE-ID, the regexp matches the rollout of any ID."
+  (concat "\\`rollout-[0-9-]+T[0-9-]+-" (if native-id (regexp-quote native-id) ".+")
+          "\\.jsonl\\'"))
+
+(defun claude-code-ide-codex--sessions-folder (&optional directory)
+  "Return the folder of the rollouts in the Codex home of DIRECTORY.
+DIRECTORY is as for `claude-code-ide-codex-rollout-file'."
+  (expand-file-name "sessions" (claude-code-ide-codex-home directory)))
 
 (defun claude-code-ide-codex--day-folder (sessions time)
   "Return the day folder of SESSIONS for TIME, in local time as Codex names it."
@@ -913,7 +920,7 @@ by name wins.  The lookup is cheap:
 - The cache is small: see `claude-code-ide-codex--rollout-cache-put'."
   (when (claude-code-ide-codex--uuid-p native-id)
     (let* ((native-id (downcase native-id))
-           (sessions (expand-file-name "sessions" (claude-code-ide-codex-home directory)))
+           (sessions (claude-code-ide-codex--sessions-folder directory))
            (key (cons sessions native-id))
            (cached (gethash key claude-code-ide-codex--rollout-cache))
            (old (let ((file (plist-get cached :file)))
@@ -959,11 +966,12 @@ by name wins.  The lookup is cheap:
   "Return a hash table of the field VALUE by the field KEY in the file NAME.
 NAME is a JSONL file in the Codex home of DIRECTORY (see
 `claude-code-ide-codex-rollout-file').  The keys are in lower case.  A
-later line wins, or with FIRST the first line.  Lines that do not parse
-and values that are empty are left out.  The file is read again only
-when it changes."
+later line wins, and its empty value removes the key; with FIRST, the
+first line with a value wins.  Lines that do not parse are left out.
+The file is read again only when it changes."
   (require 'claude-code-ide-session-registry)
-  (let ((file (expand-file-name name (claude-code-ide-codex-home directory))))
+  (let ((file (expand-file-name name (claude-code-ide-codex-home directory)))
+        (key-regexp (format "\"%s\" *: *\"\\([^\"]+\\)\"" key)))
     (if (not (file-readable-p file))
         (make-hash-table :test 'equal)
       (claude-code-ide-session-registry-cached
@@ -973,12 +981,20 @@ when it changes."
            (with-temp-buffer
              (let ((coding-system-for-read 'utf-8))
                (insert-file-contents file))
-             (dolist (line (split-string (buffer-string) "\n" t))
-               (let ((id (claude-code-ide-session-registry-line-field line key))
-                     (text (claude-code-ide-codex--non-empty
-                            (claude-code-ide-session-registry-line-field line value))))
-                 (when (and id text (not (and first (gethash (downcase id) table))))
-                   (puthash (downcase id) text table)))))
+             (goto-char (point-min))
+             (while (not (eobp))
+               (let ((line (buffer-substring-no-properties (point) (line-end-position))))
+                 ;; With FIRST, a line of a known key needs no JSON parse
+                 (unless (and first (string-match key-regexp line)
+                              (gethash (downcase (match-string 1 line)) table))
+                   (let ((id (claude-code-ide-session-registry-line-field line key))
+                         (text (claude-code-ide-codex--non-empty
+                                (claude-code-ide-session-registry-line-field line value))))
+                     (cond ((null id))
+                           (text (unless (and first (gethash (downcase id) table))
+                                   (puthash (downcase id) text table)))
+                           ((not first) (remhash (downcase id) table))))))
+               (forward-line 1)))
            table))))))
 
 (defun claude-code-ide-codex--session-titles (&optional directory)
@@ -1269,13 +1285,11 @@ text of the screen.  It never sends keys."
   "Bytes at the start of a rollout that the resume list reads.
 The session record, the first line, holds about 20 KB.")
 
-(defun claude-code-ide-codex--titles (directory)
-  "Return a function that gives the title of a native ID, or nil.
-The title is the last thread name of the session index, else the first
-prompt in history.jsonl of the Codex home of DIRECTORY."
-  (let ((names (claude-code-ide-codex--session-titles directory))
-        (prompts (claude-code-ide-codex--home-map "history.jsonl" 'session_id 'text t directory)))
-    (lambda (id) (or (gethash id names) (gethash id prompts)))))
+;; As the Codex picker without --include-non-interactive; a record
+;; without a source is older than the field
+(defconst claude-code-ide-codex--interactive-sources '("cli" "vscode")
+  "Sources of the session records of conversations that a person had.
+Other sources are runs of `codex exec' or of a subagent.")
 
 (defun claude-code-ide-codex--saved-conversations (directory all)
   "Return the saved Codex conversations, newest first.
@@ -1283,15 +1297,19 @@ Each one is a plist (:id ID :cwd FOLDER :time TIME :title TITLE-or-nil).
 Without ALL, only those whose folder is DIRECTORY or inside it.  Only
 the session records of the newest `claude-code-ide-codex-resume-list-limit'
 rollout files of the Codex home of DIRECTORY are read, by their
-modification time.  Archived conversations are not in them."
+modification time.  Archived conversations are not in them, and runs
+that no person had are left out.  The title is the last thread name of
+the session index, else the first prompt in history.jsonl."
   (require 'claude-code-ide-transcript)
-  (let* ((sessions (expand-file-name "sessions" (claude-code-ide-codex-home directory)))
-         (title (claude-code-ide-codex--titles directory))
+  (let* ((sessions (claude-code-ide-codex--sessions-folder directory))
+         (names (claude-code-ide-codex--session-titles directory))
+         (prompts nil)
          (seen (make-hash-table :test 'equal))
          (files (mapcar (lambda (file)
                           (cons (file-attribute-modification-time (file-attributes file)) file))
                         (and (file-directory-p sessions)
-                             (directory-files-recursively sessions "\\`rollout-.*\\.jsonl\\'"))))
+                             (directory-files-recursively
+                              sessions (claude-code-ide-codex--rollout-regexp)))))
          (result nil))
     (dolist (entry (seq-take (sort files (lambda (x y) (time-less-p (car y) (car x))))
                              claude-code-ide-codex-resume-list-limit))
@@ -1299,12 +1317,21 @@ modification time.  Archived conversations are not in them."
                                    (cdr entry) claude-code-ide-codex--meta-bytes)))
              (id (and (claude-code-ide-codex--uuid-p (plist-get meta :id))
                       (downcase (plist-get meta :id))))
-             (cwd (plist-get meta :cwd)))
+             (cwd (plist-get meta :cwd))
+             (source (plist-get meta :source)))
         ;; The newest file of a conversation gives its time
-        (when (and id (stringp cwd) (not (gethash id seen)))
+        (when (and id (stringp cwd) (not (gethash id seen))
+                   (or (null source) (member source claude-code-ide-codex--interactive-sources)))
           (puthash id t seen)
           (when (or all (file-in-directory-p cwd directory))
-            (push (list :id id :cwd cwd :time (car entry) :title (funcall title id)) result)))))
+            (push (list :id id :cwd cwd :time (car entry)
+                        :title (or (gethash id names)
+                                   ;; Read only when a conversation has no name
+                                   (gethash id (or prompts
+                                                   (setq prompts (claude-code-ide-codex--home-map
+                                                                  "history.jsonl" 'session_id 'text
+                                                                  t directory))))))
+                  result)))))
     (nreverse result)))
 
 (defun claude-code-ide-codex--candidate (conversation)
@@ -1331,11 +1358,13 @@ Signal a `user-error' when no conversation, or more than one, has TEXT."
                   named)))
          (file (and (= (length ids) 1)
                     (claude-code-ide-codex-rollout-file (car ids) directory)))
-         (cwd (and file (plist-get (claude-code-ide-transcript-codex-meta file) :cwd))))
+         (meta (and file (claude-code-ide-transcript-codex-meta file)))
+         (cwd (plist-get meta :cwd)))
     (cond
      ((> (length ids) 1)
       (user-error "Several Codex conversations have the name %S; paste the ID instead" text))
-     ((not (stringp cwd))
+     ((not (and (stringp cwd) (stringp (plist-get meta :id))
+                (equal (downcase (plist-get meta :id)) (car ids))))
       (user-error "No saved Codex conversation has the ID or name %S" text))
      (t (list :id (car ids) :cwd cwd)))))
 
@@ -1355,7 +1384,9 @@ Codex picker returns `picker'.  Typed text is a native ID or a name."
                   (completing-read
                    (format "Resume Codex conversation%s, or paste an ID or name: "
                            (cond (all " (all folders)")
-                                 ((null conversations) " (none in this project)")
+                                 ((null conversations)
+                                  (format " (none of this project in the newest %d)"
+                                          claude-code-ide-codex-resume-list-limit))
                                  (t "")))
                    ;; Newest first, also in completion UIs that sort
                    (lambda (string predicate action)
@@ -1373,12 +1404,18 @@ Codex picker returns `picker'.  Typed text is a native ID or a name."
 (defun claude-code-ide-codex--resume-conversation (conversation directory)
   "Resume CONVERSATION by its native ID in a new Codex instance.
 The instance starts in the saved folder of CONVERSATION.  When that is
-not DIRECTORY, the user is asked first.  A folder that is gone, and a
-conversation that a live instance runs, are a `user-error'."
+not DIRECTORY, the user is asked first.  A folder that is gone, a
+relative CODEX_HOME that names another home there, and a conversation
+that a live instance runs, are a `user-error'.  The instance name is
+asked as a start asks it."
   (let ((id (plist-get conversation :id))
         (cwd (plist-get conversation :cwd)))
     (unless (file-directory-p cwd)
       (user-error "The folder of the Codex conversation %s no longer exists: %s" id cwd))
+    ;; Codex in CWD reads a relative CODEX_HOME from CWD
+    (unless (equal (claude-code-ide-codex-home cwd) (claude-code-ide-codex-home directory))
+      (user-error "CODEX_HOME is relative, so Codex in %s would not find the conversation %s"
+                  cwd id))
     (unless (or (file-equal-p cwd directory)
                 (y-or-n-p (format "Resume it in its own folder %s, not in %s? "
                                   (abbreviate-file-name cwd) (abbreviate-file-name directory))))
@@ -1387,7 +1424,8 @@ conversation that a live instance runs, are a `user-error'."
     (claude-code-ide-set-current-provider 'codex)
     (let ((result (claude-code-ide-control-resume
                    (claude-code-ide-instance-new-id)
-                   :directory cwd :native-id id :provider 'codex :interactive t)))
+                   :directory cwd :native-id id :provider 'codex :interactive t
+                   :name (claude-code-ide--maybe-read-instance-name cwd))))
       (when (eq (plist-get result :status) 'error)
         (user-error "%s" (or (plist-get result :message) (plist-get result :reason)))))))
 
@@ -1405,7 +1443,8 @@ allows."
               (window (get-buffer-window (claude-code-ide-mcp-session-buffer session) t))
               (missing (- claude-code-ide-codex-picker-min-rows (window-body-height window)))
               ((> missing 0)))
-    (window-resize window (window-resizable window missing))
+    ;; A top or bottom side window keeps its height (`window-preserve-size')
+    (window-resize window (window-resizable window missing nil 'preserved) nil 'preserved)
     ;; A height-only change reaches the CLIs only through this sync
     (claude-code-ide--sync-all-session-windows)))
 

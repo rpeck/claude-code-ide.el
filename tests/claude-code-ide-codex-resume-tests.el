@@ -21,13 +21,17 @@
 (require 'claude-code-ide-transcript)
 (require 'claude-code-ide-codex-tests)
 
-(defun claude-code-ide-codex-resume-tests--saved (home time id cwd &optional mtime)
+(defun claude-code-ide-codex-resume-tests--saved (home time id cwd &optional mtime source
+                                                        meta-id)
   "Write a rollout of ID under HOME at TIME, with the session record of CWD.
-Its modification time becomes MTIME, else TIME.  Return the file."
+Its modification time becomes MTIME, else TIME.  SOURCE is the source
+of the record, \"cli\" by default.  The record holds META-ID, else ID.
+Return the file."
   (let ((file (claude-code-ide-codex-tests--rollout
                home time id
                (list (json-encode `((type . "session_meta")
-                                    (payload . ((id . ,id) (cwd . ,cwd) (timestamp . "x")))))
+                                    (payload . ((id . ,(or meta-id id)) (cwd . ,cwd)
+                                                (timestamp . "x") (source . ,(or source "cli"))))))
                      "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}"))))
     (set-file-times file (or mtime time))
     file))
@@ -64,9 +68,19 @@ first, they are a, c, b."
                               home (+ t0 10) (claude-code-ide-codex-tests--uuid7 (+ t0 10))
                               '("{\"type\":\"event_msg\"}"))
                              (+ t0 600))
+             ;; Runs that are no conversation of the user: `codex exec' and a subagent
+             (claude-code-ide-codex-resume-tests--saved
+              home (+ t0 20) (claude-code-ide-codex-tests--uuid7 (+ t0 20))
+              (directory-file-name project) (+ t0 560) "exec")
+             (claude-code-ide-codex-resume-tests--saved
+              home (+ t0 30) (claude-code-ide-codex-tests--uuid7 (+ t0 30))
+              (directory-file-name project) (+ t0 550) '((subagent . "review")))
              (write-region
               (concat (format "{\"id\":\"%s\",\"thread_name\":\"cci-test old\",\"updated_at\":\"x\"}\n" a)
-                      (format "{\"id\":\"%s\",\"thread_name\":\"cci-test named\",\"updated_at\":\"x\"}\n" a))
+                      (format "{\"id\":\"%s\",\"thread_name\":\"cci-test named\",\"updated_at\":\"x\"}\n" a)
+                      ;; A later empty name removes the name of B
+                      (format "{\"id\":\"%s\",\"thread_name\":\"cci-test b\",\"updated_at\":\"x\"}\n" b)
+                      (format "{\"id\":\"%s\",\"thread_name\":\"\",\"updated_at\":\"x\"}\n" b))
               nil (expand-file-name "session_index.jsonl" home) nil 'silent)
              (write-region
               (concat (format "{\"session_id\":\"%s\",\"ts\":1,\"text\":\"cci-test first\\nprompt\"}\n" b)
@@ -85,7 +99,8 @@ first, they are a, c, b."
   "The saved conversations: newest first, one entry for each ID, the project or all folders."
   (claude-code-ide-codex-resume-tests--with-saved
     (let ((list (claude-code-ide-codex--saved-conversations project nil)))
-      ;; The project and its subfolders; the file without a session record is left out
+      ;; The project and its subfolders.  The file without a session
+      ;; record, the exec run and the subagent are left out.
       (should (equal (claude-code-ide-codex-resume-tests--ids list) (list a b)))
       ;; The last name in the index wins over the history
       (should (equal (plist-get (car list) :title) "cci-test named"))
@@ -98,10 +113,10 @@ first, they are a, c, b."
                     (claude-code-ide-codex--saved-conversations project t))
                    (list a c b)))
     ;; Only the newest files are read
-    (let ((claude-code-ide-codex-resume-list-limit 2))
+    (let ((claude-code-ide-codex-resume-list-limit 5))
       (should (equal (claude-code-ide-codex-resume-tests--ids
                       (claude-code-ide-codex--saved-conversations project t))
-                     (list a))))))
+                     (list a c))))))
 
 (ert-deftest claude-code-ide-test-codex-meta-reads-a-bounded-start ()
   "With BYTES, the session record is read from the first BYTES of a rollout only."
@@ -121,11 +136,13 @@ function of the candidates that returns one.  BODY sees `resumed' (the
 arguments of each `claude-code-ide-control-resume' call), `asked' (the
 questions of `y-or-n-p', which returns `answer'), `reads' (the
 candidates of each read), `started' (the calls of
-`claude-code-ide--start-session') and `result' (what the resume
-returns).  The current provider is kept in a file of `home'."
+`claude-code-ide--start-session'), `result' (what the resume
+returns) and `named' (the folders of each instance name question,
+whose answer is \"cci-test-name\").  The current provider is kept in a
+file of `home'."
   (declare (indent 1))
   `(let ((choices ,choices)
-         (resumed nil) (asked nil) (reads nil) (started nil) (answer t)
+         (resumed nil) (asked nil) (reads nil) (started nil) (answer t) (named nil)
          (result '(:status ok))
          (claude-code-ide--current-provider nil)
          (claude-code-ide--current-provider-read t)
@@ -138,6 +155,8 @@ returns).  The current provider is kept in a file of `home'."
                     (push candidates reads)
                     (if (functionp choice) (funcall choice candidates) choice))))
                ((symbol-function 'y-or-n-p) (lambda (question) (push question asked) answer))
+               ((symbol-function 'claude-code-ide--read-instance-name)
+                (lambda (dir &rest _) (push dir named) "cci-test-name"))
                ((symbol-function 'claude-code-ide-control-resume)
                 (lambda (&rest args) (push args resumed) result))
                ((symbol-function 'claude-code-ide--start-session)
@@ -201,7 +220,51 @@ returns).  The current provider is kept in a file of `home'."
       (setq result '(:status error :reason native-id-running
                              :message "The instance cci-test-x runs the conversation"))
       (let ((err (should-error (claude-code-ide-codex-resume) :type 'user-error)))
-        (should (string-search "cci-test-x" (cadr err)))))))
+        (should (string-search "cci-test-x" (cadr err)))))
+    ;; A relative CODEX_HOME names another home in another folder
+    (claude-code-ide-codex-resume-tests--with-resume
+        (list (claude-code-ide-codex-resume-tests--pick b) (claude-code-ide-codex-resume-tests--pick a))
+      (let ((process-environment (cons "CODEX_HOME=cci-test-rel" process-environment)))
+        (let ((err (should-error (claude-code-ide-codex--resume-conversation
+                                  (list :id b :cwd sub) project)
+                                 :type 'user-error)))
+          (should (string-search "CODEX_HOME" (cadr err))))
+        (should-not resumed)
+        ;; In the project folder itself, the home is the same
+        (claude-code-ide-codex--resume-conversation (list :id a :cwd (directory-file-name project))
+                                                    project)
+        (should (= (length resumed) 1))))))
+
+(ert-deftest claude-code-ide-test-codex-resume-instance-name ()
+  "The resume asks for an instance name as a start does: with C-u, or when the folder has instances."
+  (claude-code-ide-codex-resume-tests--with-saved
+    (claude-code-ide-codex-resume-tests--with-resume
+        (list (claude-code-ide-codex-resume-tests--pick a))
+      (claude-code-ide-codex-resume)
+      (should-not named)
+      (should-not (plist-get (cdar resumed) :name)))
+    (claude-code-ide-codex-resume-tests--with-resume
+        (list (claude-code-ide-codex-resume-tests--pick a))
+      (let ((current-prefix-arg '(4)))
+        (claude-code-ide-codex-resume t))
+      (should (equal (mapcar #'file-name-as-directory named) (list project)))
+      (should (equal (plist-get (cdar resumed) :name) "cci-test-name")))
+    (claude-code-ide-codex-resume-tests--with-resume
+        (list (claude-code-ide-codex-resume-tests--pick a))
+      (cl-letf (((symbol-function 'claude-code-ide-mcp--sessions-for-project)
+                 (lambda (dir) (and (file-equal-p dir project) '(session)))))
+        (claude-code-ide-codex-resume))
+      (should (equal (plist-get (cdar resumed) :name) "cci-test-name")))))
+
+(ert-deftest claude-code-ide-test-codex-resume-checks-the-record-id ()
+  "A pasted ID resumes only when the session record of its rollout has that ID."
+  (claude-code-ide-codex-resume-tests--with-saved
+    (let ((d (claude-code-ide-codex-tests--uuid7 (+ t0 900))))
+      (claude-code-ide-codex-resume-tests--saved home (+ t0 900) d (directory-file-name project)
+                                                 nil nil a)
+      (claude-code-ide-codex-resume-tests--with-resume (list d)
+        (should-error (claude-code-ide-codex-resume) :type 'user-error)
+        (should-not resumed)))))
 
 (ert-deftest claude-code-ide-test-codex-resume-typed-id-name-and-entries ()
   "A pasted ID or name resumes; the two entries open all folders or the Codex picker."
@@ -258,7 +321,10 @@ returns).  The current provider is kept in a file of `home'."
             (should-error (claude-code-ide-codex-resume) :type 'user-error)
             (should (equal candidates (list claude-code-ide-codex--all-folders-entry
                                             claude-code-ide-codex--picker-entry)))
-            (should (string-search "none in this project" prompt)))
+            (should (string-search
+                     (format "none of this project in the newest %d"
+                             claude-code-ide-codex-resume-list-limit)
+                     prompt)))
         (delete-directory project t)))))
 
 (ert-deftest claude-code-ide-test-codex-generic-resume-uses-the-list ()
@@ -296,6 +362,8 @@ returns).  The current provider is kept in a file of `home'."
           (delete-other-windows)
           (let ((window (split-window nil (- (window-total-height) 5))))
             (set-window-buffer window buffer)
+            ;; A top or bottom side window keeps its height
+            (window-preserve-size window nil t)
             (cl-letf (((symbol-function 'claude-code-ide--sync-all-session-windows)
                        (lambda () (cl-incf synced))))
               (let ((claude-code-ide-codex-picker-min-rows 12))

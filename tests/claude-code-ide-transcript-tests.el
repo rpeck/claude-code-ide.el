@@ -239,12 +239,13 @@ A tool call of the import becomes a tool line; its result is left out."
                    "mcp__cci_test__tool: cci-test q"))))
 
 (ert-deftest claude-code-ide-test-transcript-codex-meta ()
-  "The Codex session metadata gives the ID, the folder and the Git commit."
+  "The Codex session metadata gives the ID, the folder, the Git commit and the source."
   (should (equal (claude-code-ide-transcript-codex-meta
                   (claude-code-ide-transcript-tests--fixture "codex-leg2.jsonl"))
                  '(:id "cci-test-codex-0002" :cwd "/tmp/cci-test-proj"
                        :commit "0123456789abcdef0123456789abcdef01234567"
-                       :branch "cci-test-branch" :time "2026-11-17T11:00:00.000Z")))
+                       :branch "cci-test-branch" :time "2026-11-17T11:00:00.000Z"
+                       :source "exec")))
   (should-not (claude-code-ide-transcript-codex-meta
                (claude-code-ide-transcript-tests--fixture "claude-leg1.jsonl"))))
 

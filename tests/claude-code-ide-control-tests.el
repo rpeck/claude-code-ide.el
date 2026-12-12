@@ -759,8 +759,10 @@ Each failure makes the prompt wait before the next try.  After
               (should-not (claude-code-ide-start-spec-interactive started))
               ;; A start that the user asked for now may ask the user
               (claude-code-ide-control-resume "cci-test-c" :directory dir
-                                              :native-id "cci-test-third" :interactive t)
-              (should (claude-code-ide-start-spec-interactive started))))
+                                              :native-id "cci-test-third" :interactive t
+                                              :name "cci-test-name")
+              (should (claude-code-ide-start-spec-interactive started))
+              (should (equal (claude-code-ide-start-spec-instance-name started) "cci-test-name"))))
         (delete-directory dir t)))))
 
 (ert-deftest claude-code-ide-test-control-no-submit-is-final ()

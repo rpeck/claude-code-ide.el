@@ -1116,6 +1116,14 @@ for the plain unnamed slot."
       (claude-code-ide--auto-instance-name project-dir)
     name))
 
+(defun claude-code-ide--maybe-read-instance-name (project-dir)
+  "Read an instance name for PROJECT-DIR, or return nil without a question.
+Additional instances get an optional name; a prefix argument offers the
+prompt for the first instance too."
+  (when (or (claude-code-ide-mcp--sessions-for-project project-dir)
+            current-prefix-arg)
+    (claude-code-ide--read-instance-name project-dir)))
+
 (defun claude-code-ide--read-instance-name (project-dir &optional prompt exclude-session)
   "Read and validate an instance name for PROJECT-DIR.
 Empty input auto-numbers (nil = the plain unnamed slot).  PROMPT
@@ -2869,14 +2877,10 @@ spec."
          (working-dir (if spec
                           (expand-file-name (claude-code-ide-start-spec-directory spec))
                         (claude-code-ide--get-working-directory)))
-         ;; Additional instances get an optional name; a prefix argument
-         ;; offers the prompt for the first instance too
-         (instance-name (cond
-                         (spec (claude-code-ide--free-instance-name
-                                working-dir (claude-code-ide-start-spec-instance-name spec)))
-                         ((or (claude-code-ide-mcp--sessions-for-project working-dir)
-                              current-prefix-arg)
-                          (claude-code-ide--read-instance-name working-dir))))
+         (instance-name (if spec
+                            (claude-code-ide--free-instance-name
+                             working-dir (claude-code-ide-start-spec-instance-name spec))
+                          (claude-code-ide--maybe-read-instance-name working-dir)))
          (launch (claude-code-ide-start-spec-create
                   :directory working-dir
                   :instance-name instance-name
