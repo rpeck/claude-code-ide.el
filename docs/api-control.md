@@ -138,7 +138,7 @@ This document describes the control operations of claude-code-ide.el, the prompt
 | `stopped` | rejected, or queued with QUEUE t | The instance does not run, and the session registry marks it closed or archived. |
 | `earlier-prompts-pending` | queued or rejected | The instance is idle, but older prompts wait. They go first. |
 | `deferred` | queued | The instance is idle, and DEFER is non-nil: a timer sends the prompt in a moment. |
-| `send-failed` | queued | The provider did not send the prompt. It waits for the next try. A `codex queue` command that ends with `:outcome failed` also puts the prompt back with this reason. A `timeout` does not, because Codex can have the prompt. |
+| `send-failed` | queued or rejected | The provider did not send the prompt. It waits for the next try. A `codex queue` command that ends with `:outcome failed` also puts the prompt back with this reason. A `timeout` does not, because Codex can have the prompt. The wait before the next try is `claude-code-ide-control-retry-interval`, doubled after each failure. After `claude-code-ide-control--max-send-failures` failed commands for one prompt, the prompt is `rejected` with this reason. |
 | `guessed-idle` | queued or rejected | The idle state is a guess (`:guess t`), and the provider types the prompt into the terminal. See "Rules for each state". |
 | `generation-changed` | rejected | GENERATION is not the last launch of the instance. |
 | `no-submit` | rejected | The provider has no `submit-prompt`. Queued prompts of such an instance also become final with this reason. |
@@ -256,6 +256,7 @@ The state comes from `claude-code-ide-instance-state`.
 | `requested_by` | The instance ID of the MCP request, from `claude-code-ide-mcp-request-instance-id`, or null. |
 | `moved_from`, `moved_to` | `INSTANCE:REQUEST-ID` of the record that a handover moved here, or that this record moved to; or null. |
 | `note` | Text for people, for example that a moved prompt may have reached the old instance; or null. |
+| `send_failures` | The number of failed `codex queue` commands for the prompt, or null. At `claude-code-ide-control--max-send-failures`, the prompt is `rejected` with `send-failed`. A file without the field reads as null. |
 | `key` | The KEY of the submit, or null. A move copies it unchanged. A file without the field (from before the field) reads as null; the version stays 1, because the field only adds data. |
 
 

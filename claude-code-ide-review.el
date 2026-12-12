@@ -458,13 +458,9 @@ the owner.  When the result text cannot be made, RECORD stays
 (defun claude-code-ide-review--current-owner (owner)
   "Return the instance ID that gets the results of OWNER now.
 After a handover, that is the current instance of the chain of OWNER,
-from `claude-code-ide-session-registry-chain-current' when the session
-registry has it.  Otherwise it is OWNER."
-  (or (and (fboundp 'claude-code-ide-session-registry-chain-current)
-           (let ((current (ignore-errors
-                            (funcall 'claude-code-ide-session-registry-chain-current owner))))
-             (and (claude-code-ide-control-valid-id-p current) current)))
-      owner))
+the same instance that `claude-code-ide-control-chain-current' gives
+the inbox.  Otherwise it is OWNER."
+  (claude-code-ide-control-chain-current owner))
 
 (defun claude-code-ide-review--finish (record state &optional reason)
   "Make RECORD final with STATE and REASON, and write it.

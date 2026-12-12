@@ -421,7 +421,8 @@ The prompts in its inbox stay there."
   (moved-from nil :documentation "INSTANCE:REQUEST-ID of the record that a handover moved here, or nil.")
   (moved-to nil :documentation "INSTANCE:REQUEST-ID of the record that a handover moved this one to, or nil.")
   (note nil :documentation "Text for people about the record, or nil.")
-  (key nil :documentation "Caller's key of the request, or nil; a handover never changes it."))
+  (key nil :documentation "Caller's key of the request, or nil; a handover never changes it.")
+  (send-failures nil :documentation "Number of failed provider commands for the prompt, or nil."))
 
 (defconst claude-code-ide-control--record-fields
   '((request_id . request-id) (instance_id . instance-id) (seq . seq)
@@ -429,7 +430,8 @@ The prompts in its inbox stay there."
     (created_at . created-at) (updated_at . updated-at) (sent_at . sent-at)
     (sent_generation . sent-generation) (sent_guess . sent-guess)
     (delivered_at . delivered-at) (requested_by . requested-by)
-    (moved_from . moved-from) (moved_to . moved-to) (note . note) (key . key))
+    (moved_from . moved-from) (moved_to . moved-to) (note . note) (key . key)
+    (send_failures . send-failures))
   "JSON key and struct slot of each field of an inbox file.")
 
 (defconst claude-code-ide-control--symbol-slots '(result reason)
@@ -1123,12 +1125,19 @@ The next try sends it again."
   (claude-code-ide-control--write-record record)
   (claude-code-ide-control--start-timer))
 
+(defconst claude-code-ide-control--max-send-failures 5
+  "Failed provider commands after which a prompt is `rejected' with `send-failed'.")
+
 (defun claude-code-ide-control--on-queue-end (_instance result)
   "Put the prompt of RESULT back in the queue when its command failed.
 RESULT is the list that `submit-prompt' returned, with its final
 :outcome.  With `failed', the provider did not store the prompt, so the
-retry sends it again.  With `timeout', the provider may have stored
-it: the record waits for its acknowledgement."
+retry sends it again after a wait (see
+`claude-code-ide-control--backing-off-p'), up to
+`claude-code-ide-control--max-send-failures' times; then the record is
+`rejected' with `send-failed'.  With
+`timeout', the provider may have stored it: the record waits for its
+acknowledgement."
   (when-let* ((sent (gethash result claude-code-ide-control--pending-sends)))
     (remhash result claude-code-ide-control--pending-sends)
     (when (eq (plist-get result :outcome) 'failed)
@@ -1136,9 +1145,22 @@ it: the record waits for its acknowledgement."
                                    :key #'claude-code-ide-control--record-request-id
                                    :test #'equal)))
         (when (claude-code-ide-control--record-sent-at record)
-          (claude-code-ide-control--unsend record))))))
+          (if (>= (setf (claude-code-ide-control--record-send-failures record)
+                        (1+ (or (claude-code-ide-control--record-send-failures record) 0)))
+                  claude-code-ide-control--max-send-failures)
+              (claude-code-ide-control--finish record 'rejected 'send-failed)
+            (claude-code-ide-control--unsend record)))))))
 
 (add-hook 'claude-code-ide-codex-queue-functions #'claude-code-ide-control--on-queue-end)
+
+(defun claude-code-ide-control--backing-off-p (record)
+  "Return non-nil while RECORD waits after a failed provider command.
+The wait is `claude-code-ide-control-retry-interval' seconds, doubled for
+each failure after the first."
+  (let ((failures (claude-code-ide-control--record-send-failures record))
+        (age (claude-code-ide-control--age (claude-code-ide-control--record-updated-at record))))
+    (and failures age (numberp claude-code-ide-control-retry-interval)
+         (< age (* claude-code-ide-control-retry-interval (expt 2 (1- failures)))))))
 
 (defun claude-code-ide-control-deliver-pending (instance-id)
   "Send the oldest queued prompt of INSTANCE-ID when the instance can take it.
@@ -1164,6 +1186,7 @@ ID of the prompt that was sent, or nil."
       nil)
      ;; A sent prompt is still within its time: it blocks the queue
      ((cl-some #'claude-code-ide-control--record-sent-at pending) nil)
+     ((claude-code-ide-control--backing-off-p next) nil)
      ((and (eq (car (claude-code-ide-control-decide state 'never)) 'deliver)
            (not (claude-code-ide-control--guess-blocks-p instance state))
            (claude-code-ide-control--send next (plist-get state :guess)))

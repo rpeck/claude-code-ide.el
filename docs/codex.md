@@ -75,7 +75,7 @@ Example (the instructions are shortened):
 ```
 codex --no-daemon --no-alt-screen -c check_for_update_on_startup=false
   -c 'developer_instructions="IMPORTANT: Connected to Emacs ..."'
-  -c 'mcp_servers.emacs_tools.url="http://localhost:40001/mcp/claude-proj-..."'
+  -c 'mcp_servers.emacs_tools.url="http://127.0.0.1:40001/mcp/claude-proj-..."'
   -c 'mcp_servers.emacs_tools.env_http_headers={"X-Emacs-MCP-Token"="CCI_MCP_HEADER_X_EMACS_MCP_TOKEN_29C0A240"}'
   -c 'shell_environment_policy.exclude=["CCI_MCP_HEADER_X_EMACS_MCP_TOKEN_29C0A240"]'
   -c 'mcp_servers.emacs_tools.default_tools_approval_mode="prompt"'
@@ -164,7 +164,7 @@ codex queue --thread=<native-id> --message=<text>
   - `:outcome failed`, with the `:exit` code.
   - `:outcome timeout`, after `claude-code-ide-codex-queue-timeout`. Emacs stops the command.
 - Then `claude-code-ide-codex-queue-functions` run with the instance and the result.
-- The control inbox listens on that hook. After `:outcome failed`, the prompt waits in the inbox again (reason `send-failed`), and the next try sends it. After `timeout`, it waits for its acknowledgement.
+- The control inbox listens on that hook. After `:outcome failed`, the prompt waits in the inbox again (reason `send-failed`), and a later try sends it. The wait doubles after each failure. After `claude-code-ide-control--max-send-failures` failures, the prompt is `rejected` (docs/api-control.md). After `timeout`, it waits for its acknowledgement.
 - The result is nil when the command cannot start, or when the instance has no native ID yet. A message in the echo area gives the reason.
 - The acknowledgement of delivery is the `UserPromptSubmit` hook event with the same text.
 

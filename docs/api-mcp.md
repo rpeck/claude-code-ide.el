@@ -141,13 +141,13 @@ The defcustom `claude-code-ide-mcp-server-secret-placement` chooses where the se
 
   ```json
   {"mcpServers": {"emacs-tools": {"type": "http",
-                                  "url": "http://localhost:PORT/mcp/<instance-id>",
+                                  "url": "http://127.0.0.1:PORT/mcp/<instance-id>",
                                   "headers": {"X-Emacs-MCP-Instance-Secret": "<secret>"}}}}
   ```
 
   - **The header keeps the secret out of `ps` only for a provider that passes header values through the environment.** Codex can do this with `env_http_headers`. Add the variable to `shell_environment_policy.exclude`, so that the shell commands of the model cannot read it.
   - **Claude Code does not keep it out of `ps` today.** The main file passes the whole config as `--mcp-config "<json>"` on the command line, so the argument list shows the header. That is a known gap of the main file: the config should go to a `0600` file.
-- `path`: the URL is `http://localhost:PORT/mcp/<instance-id>/<secret>`, with no header. Every local program that can list processes can read the URL.
+- `path`: the URL is `http://127.0.0.1:PORT/mcp/<instance-id>/<secret>`, with no header. Every local program that can list processes can read the URL.
 
 The server accepts the secret in both places, whatever the defcustom says.
 A session without a secret keeps the URL `/mcp/<key>` and gets no secret header.

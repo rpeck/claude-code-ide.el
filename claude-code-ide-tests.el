@@ -2638,7 +2638,7 @@ sibling instance."
         (should (equal (alist-get 'type (alist-get 'emacs-tools (alist-get 'mcpServers config)))
                        "http"))
         (should (equal (alist-get 'url (alist-get 'emacs-tools (alist-get 'mcpServers config)))
-                       "http://localhost:8080/mcp"))))
+                       "http://127.0.0.1:8080/mcp"))))
 
     ;; Without server running
     (let ((claude-code-ide-mcp-server--server nil)
@@ -2831,14 +2831,14 @@ with and without the real web-server package."
     (let ((config (claude-code-ide-mcp-server-get-config)))
       (should config)
       (let ((url (alist-get 'url (alist-get 'emacs-tools (alist-get 'mcpServers config)))))
-        (should (equal url "http://localhost:12345/mcp"))))
+        (should (equal url "http://127.0.0.1:12345/mcp"))))
 
     ;; Test with session ID
     (let ((config (claude-code-ide-mcp-server-get-config "my-session-123")))
       (should config)
       (let* ((emacs-tools (alist-get 'emacs-tools (alist-get 'mcpServers config)))
              (url (alist-get 'url emacs-tools)))
-        (should (equal url "http://localhost:12345/mcp/my-session-123"))))))
+        (should (equal url "http://127.0.0.1:12345/mcp/my-session-123"))))))
 
 ;;; Emacs Tools Tests
 

@@ -38,6 +38,8 @@
 
 ;;; Helpers
 
+(defvar claude-code-ide-session-registry-mode)
+
 (defvar claude-code-ide-review-tests--warnings nil
   "Texts of the warnings of the current test, newest first.")
 
@@ -521,7 +523,8 @@ the record: only the program name, the exit code and the record path."
     ;; The source was handed over: it is closed in the registry
     (setf (alist-get "cci-test-source" claude-code-ide-tests--control-registry nil nil #'equal)
           (claude-code-ide-session-registry-entry-create :key "cci-test-source" :state 'closed))
-    (cl-letf (((symbol-function 'claude-code-ide-session-registry-chain-current)
+    (cl-letf ((claude-code-ide-session-registry-mode t)
+              ((symbol-function 'claude-code-ide-session-registry-chain-current)
                (lambda (id) (and (equal id "cci-test-source") "cci-test-target"))))
       (let ((id (plist-get (claude-code-ide-review-tests--command-review
                             "cci-test-source" results "r.md" "cci-test for the chain")
@@ -533,6 +536,16 @@ the record: only the program name, the exit code and the record path."
                                            (nth 1 (car claude-code-ide-tests--control-sent)))
         (should (eq (claude-code-ide-review-tests--state id) 'delivered))
         (should (equal (plist-get (claude-code-ide-review-status id) :owner) "cci-test-source"))))))
+
+(ert-deftest claude-code-ide-test-review-owner-without-registry-mode ()
+  "With the registry mode off, a result stays with its owner.
+A stale registry file must not send it to another instance, because the
+inbox does not follow the chain either."
+  (let ((claude-code-ide-session-registry-mode nil))
+    (cl-letf (((symbol-function 'claude-code-ide-session-registry-chain-current)
+               (lambda (_id) "cci-test-target")))
+      (should (equal (claude-code-ide-review--current-owner "cci-test-source")
+                     "cci-test-source")))))
 
 (defun claude-code-ide-review-tests--move-inbox (from to)
   "Move the queued prompts of FROM to TO as the handover does.
@@ -568,7 +581,8 @@ rejection of the review: the review tracks the copy at the target."
       (claude-code-ide-tests--control-add "cci-test-target" "proj" 'working)
       (claude-code-ide-review-tests--move-inbox "cci-test-source" "cci-test-target")
       (should (eq (claude-code-ide-review-tests--inbox "cci-test-source" id) 'rejected))
-      (cl-letf (((symbol-function 'claude-code-ide-session-registry-chain-current)
+      (cl-letf ((claude-code-ide-session-registry-mode t)
+                ((symbol-function 'claude-code-ide-session-registry-chain-current)
                  (lambda (id) (and (equal id "cci-test-source") "cci-test-target"))))
         (claude-code-ide-review--tick)
         (should (eq (claude-code-ide-review-tests--state id) 'submitted))
@@ -605,7 +619,8 @@ rejection of the review: the review tracks the copy at the target."
           (claude-code-ide-review--submit record)
           (should (eq (claude-code-ide-review-tests--state id) 'submitted))
           (should-not claude-code-ide-review-tests--warnings))
-        (cl-letf (((symbol-function 'claude-code-ide-session-registry-chain-current)
+        (cl-letf ((claude-code-ide-session-registry-mode t)
+                  ((symbol-function 'claude-code-ide-session-registry-chain-current)
                    (lambda (id) (and (equal id "cci-test-source") "cci-test-target"))))
           (claude-code-ide-review--tick)
           (should (equal (plist-get (claude-code-ide-review-status id) :destination)

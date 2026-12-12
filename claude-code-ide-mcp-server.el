@@ -420,7 +420,8 @@ Returns an alist suitable for JSON encoding."
                   (instance-id (format "/mcp/%s" instance-id))
                   (session-id (format "/mcp/%s" session-id))
                   (t "/mcp")))
-           (url (format "http://localhost:%d%s" port path))
+           ;; The server binds 127.0.0.1 only; "localhost" can resolve to ::1, a port another user can bind
+           (url (format "http://127.0.0.1:%d%s" port path))
            (headers (claude-code-ide-mcp-server--merge-header-lists
                      (list (claude-code-ide-mcp-server--extra-headers)
                            (and credential
