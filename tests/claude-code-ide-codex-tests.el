@@ -1046,10 +1046,9 @@ also as a buffer-local value."
                (lambda (&optional continue resume spec _interactive)
                  (push (list claude-code-ide-default-provider continue resume spec) calls))))
       (claude-code-ide-codex)
-      (claude-code-ide-codex-continue)
-      (claude-code-ide-codex-resume))
+      (claude-code-ide-codex-continue))
     (should (equal (reverse calls)
-                   '((codex nil nil nil) (codex t nil nil) (codex nil t nil))))
+                   '((codex nil nil nil) (codex t nil nil))))
     (should (eq claude-code-ide-default-provider 'claude))
     (should (eq (claude-code-ide-current-provider) 'codex))
     (ignore-errors (delete-file claude-code-ide-provider-file))))
@@ -1059,7 +1058,7 @@ also as a buffer-local value."
 (declare-function claude-code-ide-tests--stub-provider "claude-code-ide-provider-tests")
 
 (ert-deftest claude-code-ide-test-codex-commands-mark-interactive-starts ()
-  "The six start commands pass `called-interactively-p' as the interactive flag.
+  "The five start commands pass `called-interactively-p' as the interactive flag.
 A call from Lisp passes nil.  No variable carries the flag."
   (let ((claude-code-ide-default-provider 'claude)
         (claude-code-ide--current-provider nil)
@@ -1069,11 +1068,13 @@ A call from Lisp passes nil.  No variable carries the flag."
         (seen nil))
     (cl-letf (((symbol-function 'claude-code-ide--start-session)
                (lambda (&optional _continue _resume _spec interactive) (push interactive seen))))
-      (dolist (command '(claude-code-ide-codex claude-code-ide-codex-continue claude-code-ide-codex-resume
-                                               claude-code-ide claude-code-ide-continue claude-code-ide-resume))
+      ;; The generic commands first, while Claude Code is the current
+      ;; provider: the resume of Codex reads a choice from a list
+      (dolist (command '(claude-code-ide claude-code-ide-continue claude-code-ide-resume
+                                         claude-code-ide-codex claude-code-ide-codex-continue))
         (call-interactively command)
         (funcall command)))
-    (should (equal (reverse seen) '(t nil t nil t nil t nil t nil t nil)))
+    (should (equal (reverse seen) '(t nil t nil t nil t nil t nil)))
     (should-not (boundp 'claude-code-ide-interactive-start))
     (ignore-errors (delete-file claude-code-ide-provider-file))))
 

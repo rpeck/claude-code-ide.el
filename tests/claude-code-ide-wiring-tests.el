@@ -1098,7 +1098,10 @@ The order holds also after the files are evaluated again."
       (let ((started nil))
         (cl-letf (((symbol-function 'claude-code-ide--start-session)
                    (lambda (&optional continue resume spec _interactive)
-                     (push (list claude-code-ide-default-provider continue resume spec) started))))
+                     (push (list claude-code-ide-default-provider continue resume spec) started)))
+                  ;; The Codex resume list: the user chooses the Codex picker
+                  ((symbol-function 'claude-code-ide-codex--read-conversation)
+                   (lambda (&rest _) 'picker)))
           (let ((current-prefix-arg nil))
             (call-interactively #'claude-code-ide)
             (call-interactively #'claude-code-ide-continue)

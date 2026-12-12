@@ -3233,12 +3233,18 @@ Return its name."
 INTERACTIVE goes to the `interactive' slot of the start spec.
 With a prefix argument, ask for the provider first, and make it the
 current one.  The start then asks for the instance name, as it does
-with a prefix argument."
-  (let ((name (if current-prefix-arg
-                  (claude-code-ide-set-current-provider (claude-code-ide--read-provider))
-                (claude-code-ide-current-provider))))
-    (let ((claude-code-ide-default-provider name))
-      (claude-code-ide--start-session continue resume nil interactive))))
+with a prefix argument.  A RESUME of a provider with a resume command
+calls that command instead."
+  (let* ((name (if current-prefix-arg
+                   (claude-code-ide-set-current-provider (claude-code-ide--read-provider))
+                 (claude-code-ide-current-provider)))
+         (command (and resume (not continue)
+                       (claude-code-ide-provider-resume-command
+                        (claude-code-ide-resolve-provider name)))))
+    (if command
+        (funcall command)
+      (let ((claude-code-ide-default-provider name))
+        (claude-code-ide--start-session continue resume nil interactive)))))
 
 ;;;###autoload
 (defun claude-code-ide ()
@@ -3257,7 +3263,8 @@ to reach running instances."
 ;;;###autoload
 (defun claude-code-ide-resume ()
   "Resume a conversation in a new instance of the current provider.
-This starts the CLI with its conversation picker (Claude Code: -r).
+This starts the CLI with its conversation picker (Claude Code: -r), or
+calls the resume command of the provider (Codex: a list in Emacs).
 With a prefix argument, ask for the provider first.  Always creates a
 new instance."
   (interactive)
