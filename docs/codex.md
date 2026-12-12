@@ -4,7 +4,7 @@ The `codex` provider runs the Codex CLI in an Emacs terminal.
 This document describes how Emacs starts Codex, and how it sends prompts to Codex.
 
 - Code: `claude-code-ide-codex.el`.
-- Tests: `tests/claude-code-ide-codex-tests.el`.
+- Tests: `tests/claude-code-ide-codex-tests.el`, and `tests/claude-code-ide-codex-resume-tests.el` for the resume list.
 - The provider interface: [providers.md](providers.md).
 - Verified with Codex 0.164.0.
 
@@ -14,12 +14,53 @@ This document describes how Emacs starts Codex, and how it sends prompts to Code
 |---|---|
 | `claude-code-ide-codex` | Starts a new Codex conversation in the current project. |
 | `claude-code-ide-codex-continue` | Continues the most recent Codex conversation (`codex resume --last`). |
-| `claude-code-ide-codex-resume` | Opens the Codex picker of earlier conversations (`codex resume`). |
+| `claude-code-ide-codex-resume` | Resumes a saved conversation that you choose in a list in Emacs (`codex resume -- ID`). `claude-code-ide-resume` does the same when Codex is the current provider. See "Resume" below. |
 
 - A project can run Codex instances and Claude Code instances at the same time.
 - Each instance has its own buffer, provider, conversation ID, and MCP session.
 - The buffer name starts with `codex`, for example `*codex[app]*`.
 - A start spec with `:provider 'codex` starts Codex from Lisp.
+
+## Resume
+
+There are four ways to start Codex:
+
+| Way | Command | Conversation |
+|---|---|---|
+| New | `claude-code-ide-codex` | A new conversation. |
+| Continue | `claude-code-ide-codex-continue` | The most recent conversation of the folder (`--last`). |
+| Resume from the list | `claude-code-ide-codex-resume` | The conversation that you choose, by its ID. |
+| Codex picker | The entry "Codex picker..." of the list | The conversation that you choose in the terminal. |
+
+**The list.** `claude-code-ide-codex-resume` reads a choice with `completing-read`.
+
+- Each line has the title, the time of the last change, the folder, and the native ID. The newest conversation comes first.
+- The list has the conversations of the current project folder and its subfolders. (The Codex picker, in contrast, has those of the working folder of Codex.)
+- With a prefix argument (`C-u`), or with the entry "All folders...", the list has the conversations of all folders.
+- The entry "Codex picker..." opens the picker of the Codex CLI in the project (`codex resume`).
+- You can also paste a native ID (a UUID, in any case) or a conversation name.
+  - A name is a thread name of `session_index.jsonl`. When several conversations have the name, paste the ID.
+  - An ID or a name that has no saved rollout, or whose rollout has another ID in its session record, gives an error.
+- When the newest files have no conversation of the project, the prompt says "none of this project in the newest 200", and the list has only the two entries.
+
+**Where the list comes from.** Only the files of the Codex home (`claude-code-ide-codex-home`) that the package reads already:
+
+- The newest `claude-code-ide-codex-resume-list-limit` rollout files of `sessions/`, by modification time. Of each one, only the first 256 KiB are read, for the `session_meta` record (`claude-code-ide-transcript-codex-meta`): the ID, the folder (`cwd`), and the source. A file whose first record does not end there is left out.
+- Only conversations that a person had: the source `cli` or `vscode`, or no source. Runs of `codex exec` and of subagents are left out, as the Codex picker leaves them out without `--include-non-interactive`. A pasted ID still finds them.
+- The title: the last thread name in `session_index.jsonl` (an empty name removes it), else the first prompt of the conversation in `history.jsonl`. `history.jsonl` is read only when a conversation of the list has no name.
+- Archived conversations are not in `sessions/`, so they are not in the list.
+- An older conversation is not in the list. Paste its ID or name.
+
+**The start.** The choice resumes by its native ID, so the instance knows the ID from the start: the registry, the status buffer, and a handover can use it at once.
+
+- The instance starts in the saved folder of the conversation (its `cwd`).
+- When that folder is not the current project folder (also a subfolder), the command asks first.
+- When the folder no longer exists, the command gives an error and starts nothing.
+- When `CODEX_HOME` is relative, Codex in another folder reads another home. Then the command gives an error and starts nothing.
+- The command asks for an instance name as `claude-code-ide-codex` does: with `C-u`, or when the folder has instances.
+- The start goes through `claude-code-ide-control-resume` with `:interactive t`. So a conversation that a live instance of this Emacs runs is refused, with the instance in the message.
+
+**The Codex picker needs rows.** In a window of 7 rows, the picker of `codex resume` shows its header and its key help, but no conversation. This happens in the last of several side windows. A start of the picker therefore makes its window at least `claude-code-ide-codex-picker-min-rows` rows tall, as far as the frame allows. The picker also filters by folder: Tab, then Left or Right selects `All`.
 
 ## Options
 
@@ -32,6 +73,8 @@ This document describes how Emacs starts Codex, and how it sends prompts to Code
 | `claude-code-ide-codex-skip-update-check` | `t` | Passes `-c check_for_update_on_startup=false`. The update dialog selects "Update now" by default. |
 | `claude-code-ide-codex-config-read-timeout` | `5` | Seconds that a launch waits for the shell environment policy of the user. |
 | `claude-code-ide-codex-queue-timeout` | `30` | Seconds after which a `codex queue` command is stopped. |
+| `claude-code-ide-codex-resume-list-limit` | `200` | The most rollout files that the resume list reads, newest first. |
+| `claude-code-ide-codex-picker-min-rows` | `15` | The fewest rows of the window of a start of the Codex picker. |
 
 - **Codex never gets Claude Code flags.** It does not use `claude-code-ide-cli-extra-flags`, and it does not use the extra flags of a start spec. The start fills those from `claude-code-ide-cli-extra-flags`, and the registry restore adds `--name` and `--model`.
 - **The model** of a Codex descriptor comes from `--model` or `-m` in `claude-code-ide-codex-extra-flags`, else it is `unknown`.

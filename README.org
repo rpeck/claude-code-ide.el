@@ -294,7 +294,7 @@ A provider is a coding-agent CLI. The package has two: =claude= (Claude Code) an
 |-----------------------------------------+-------------------------------------------------------------|
 | =M-x claude-code-ide-codex=             | Start a Codex instance, and make Codex the current provider |
 | =M-x claude-code-ide-codex-continue=    | Continue the most recent Codex conversation                 |
-| =M-x claude-code-ide-codex-resume=      | Open the Codex picker of earlier conversations              |
+| =M-x claude-code-ide-codex-resume=      | Choose a saved Codex conversation in a list, and resume it  |
 | =M-x claude-code-ide-codex-trust-hooks= | Show the Codex status hooks, and trust them                 |
 
 *The first start in a repository:*

@@ -73,6 +73,11 @@ function.")
 reads the lock files in ~/.claude/ide/.  A start makes a WebSocket
 server and a lock file only for such a provider.  It is not an
 operation, so it is not in the capabilities.")
+  (resume-command nil :documentation "() -> the command that `claude-code-ide-resume' calls.
+The command lets the user choose a conversation to resume, and starts
+it.  nil means the picker of the CLI: the resume operation with the
+resume flag.  It is not an operation, so it is not in the
+capabilities.")
   (restore-flags nil :documentation "(ENTRY) -> flag string of a restore, or nil.
 ENTRY is a session registry record.  nil means no extra flags: the
 options of the provider give its flags.  It is not an operation, so it

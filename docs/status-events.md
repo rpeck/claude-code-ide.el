@@ -90,7 +90,8 @@ Codex runs a hook only after the user trusts it. `codex exec` and the terminal U
 Emacs settles the trust before a Codex instance spawns, so that the user never needs to remember a trust command.
 
 1. **The interactive flag.** The start spec has the slot `interactive` (the last slot of `claude-code-ide-start-spec`). It is non-nil only for a start that the user asked for now.
-   - `claude-code-ide`, `claude-code-ide-continue`, `claude-code-ide-resume` (also from the menu), `claude-code-ide-codex`, `claude-code-ide-codex-continue`, and `claude-code-ide-codex-resume` pass `called-interactively-p` as the 4th argument INTERACTIVE of `claude-code-ide--start-session`. The start puts it in the slot of the launch spec. A spec whose slot is set wins over the argument.
+   - `claude-code-ide`, `claude-code-ide-continue`, `claude-code-ide-resume` (also from the menu), `claude-code-ide-codex`, and `claude-code-ide-codex-continue` pass `called-interactively-p` as the 4th argument INTERACTIVE of `claude-code-ide--start-session`. The start puts it in the slot of the launch spec. A spec whose slot is set wins over the argument.
+   - `claude-code-ide-codex-resume` (also `claude-code-ide-resume` with Codex) reads a choice from the user, so its start is always interactive: `claude-code-ide-control-resume` with `:interactive t`, or the Codex picker with INTERACTIVE t.
    - The Codex launch, resume, and fork operations pass the slot to `claude-code-ide-codex-status-hook-args`, as its optional 2nd argument.
    - Other starts (a restore at Emacs start, a coordinator launch, a timer, a call from Lisp) have nil.
 2. **The cache.** The key holds three parts:

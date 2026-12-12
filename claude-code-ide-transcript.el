@@ -511,7 +511,8 @@ TURNS is newest first; return it.  Paths are relative to ROOT."
           :cwd (alist-get 'cwd payload)
           :commit (and (listp git) (alist-get 'commit_hash git))
           :branch (and (listp git) (alist-get 'branch git))
-          :time (alist-get 'timestamp payload))))
+          :time (alist-get 'timestamp payload)
+          :source (alist-get 'source payload))))
 
 (defun claude-code-ide-transcript--codex-history-end (entries)
   "Return the position in ENTRIES where the item_completed records take over.
@@ -597,13 +598,15 @@ mode legacy) comes from the `user_message' and `agent_message' events.
 Reasoning is left out.  Tool paths inside ROOT are relative to ROOT."
   (plist-get (claude-code-ide-transcript--read-codex-full file root) :turns))
 
-(defun claude-code-ide-transcript-codex-meta (file)
+(defun claude-code-ide-transcript-codex-meta (file &optional bytes)
   "Return the session metadata of the Codex rollout FILE as a plist, or nil.
-The keys are :id, :cwd, :commit, :branch and :time.  Only the start of
-FILE is read, because the metadata is its first record."
+The keys are :id, :cwd, :commit, :branch, :time and :source (\"cli\",
+\"exec\", or an alist for a subagent).  Only the start of
+FILE is read, because the metadata is its first record: the first BYTES,
+4 MiB by default.  A record that does not end in them is not read."
   (with-temp-buffer
     (let ((coding-system-for-read 'utf-8))
-      (insert-file-contents file nil 0 4194304))
+      (insert-file-contents file nil 0 (or bytes 4194304)))
     (goto-char (point-min))
     (catch 'found
       (dotimes (_ 20)

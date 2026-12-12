@@ -20,6 +20,7 @@ Make one with `claude-code-ide-provider-create` and keyword arguments.
 | `capabilities` | A list of symbols: exactly the operations that have a function. Leave it nil; registration fills it in. A list that names other operations is refused. |
 | One slot for each operation | A function, or nil when the provider does not support the operation. |
 | `ide-protocol` | Non-nil when the CLI speaks the IDE WebSocket protocol and reads the lock files in `~/.claude/ide/`. The default is nil. The `claude` provider sets it to t. It is not an operation, so it is not in `capabilities`. |
+| `resume-command` | A command without arguments that `claude-code-ide-resume` calls for this provider. It lets the user choose a conversation, and starts it. nil (the default) means the picker of the CLI: the `resume` operation with the resume flag. The `codex` provider sets it to `claude-code-ide-codex-resume`. It is not an operation, so it is not in `capabilities`. |
 | `restore-flags` | A function `(ENTRY)` of a session registry record that returns the flag string of the restore start spec, or nil. nil (the default) means no extra flags: the options of the provider give its flags and its model. It is the last slot. It is not an operation, so it is not in `capabilities`. See "Restore flags" below. |
 
 The accessors are `claude-code-ide-provider-<slot>`, for example `claude-code-ide-provider-launch`.
