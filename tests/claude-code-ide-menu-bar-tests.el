@@ -87,6 +87,32 @@ The items keep the order of the rows, and an item shows its session."
       (kill-buffer one)
       (kill-buffer two))))
 
+(ert-deftest claude-code-ide-test-menu-bar-layout-choices ()
+  "Layout items select their scope and show exactly one radio mark."
+  (let* ((submenu (assoc "Session layout" (cdr claude-code-ide-menu-bar--actions-spec)))
+         (items (cdr submenu))
+         (claude-code-ide-use-side-window t)
+         (claude-code-ide-side-window-scope 'all)
+         chosen)
+    (should (= 3 (length items)))
+    (cl-letf (((symbol-function 'claude-code-ide-set-side-window-scope)
+               (lambda (scope)
+                 (setq chosen scope
+                       claude-code-ide-side-window-scope scope))))
+      (cl-mapc
+       (lambda (item scope)
+         (call-interactively (aref item 1))
+         (should (eq chosen scope))
+         (dolist (candidate items)
+           (let ((properties (nthcdr 2 (append candidate nil))))
+             (should (eq (plist-get properties :style) 'radio))
+             (should (eq (not (null (eval (plist-get properties :selected) t)))
+                         (eq candidate item)))
+             (should (eval (plist-get properties :active) t))
+             (let ((claude-code-ide-use-side-window nil))
+               (should-not (eval (plist-get properties :active) t))))))
+       items '(all project single)))))
+
 (ert-deftest claude-code-ide-test-menu-bar-session-items-empty ()
   "Without a running session, the menu says so in one inactive item."
   (cl-letf (((symbol-function 'claude-code-ide-session-status--rows) (lambda (&optional _now) nil)))
