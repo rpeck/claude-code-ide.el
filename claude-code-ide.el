@@ -1595,8 +1595,9 @@ This is also true of a buffer that a stopped instance left."
 
 (defun claude-code-ide--relayout-side-windows (sessions)
   "Rebuild this frame's visible side panel for SESSIONS and the current scope.
-Keep the selected session, ordinary windows, and session usage times.  A
-frame without a visible panel stays that way."
+Keep the selected session, ordinary windows, session usage times, and
+the start and point of each window.  A frame without a visible panel
+stays that way."
   (let* ((windows (cl-remove-if-not
                    (lambda (window)
                      (and (window-parameter window 'window-side)
@@ -1604,6 +1605,10 @@ frame without a visible panel stays that way."
                            (window-buffer window))))
                    (window-list nil 'never)))
          (buffers (mapcar #'window-buffer windows))
+         (views (mapcar (lambda (window)
+                          (list (window-buffer window) (window-start window)
+                                (window-point window)))
+                        windows))
          (selected (selected-window))
          (focus (or (and (memq (window-buffer selected) buffers)
                          (window-buffer selected))
@@ -1639,37 +1644,89 @@ frame without a visible panel stays that way."
                   (claude-code-ide--display-buffer-in-side-window buffer)
                 (when session
                   (setf (claude-code-ide-mcp-session-last-used session) used))))))
+        (pcase-dolist (`(,buffer . ,view) views)
+          (when-let* ((window (cl-find-if (lambda (window)
+                                            (window-parameter window 'window-side))
+                                          (get-buffer-window-list buffer))))
+            (apply #'claude-code-ide--set-window-view window view)))
         (setq claude-code-ide--last-accessed-buffer focus)
         (when (memq selected windows)
           (when-let* ((window (get-buffer-window focus)))
             (select-window window)))))))
+
+(defun claude-code-ide--reassign-stopped-slots (buffers)
+  "Give each stopped buffer of BUFFERS a new slot for the current scope.
+The old slots are cleared first, so that the allocator can reuse them."
+  (dolist (buffer buffers)
+    (with-current-buffer buffer
+      (setq claude-code-ide--stopped-slot nil)))
+  (dolist (buffer buffers)
+    (with-current-buffer buffer
+      (setq claude-code-ide--stopped-slot
+            (claude-code-ide--assign-window-slot claude-code-ide--stopped-project)))))
+
+(defun claude-code-ide--stopped-slot-taken-p (buffer)
+  "Return non-nil when the stopped BUFFER has no slot, or shares its slot.
+It shares it with a running instance or another visible stopped
+buffer; in `project' scope, only with those of its own project."
+  (let ((slot (buffer-local-value 'claude-code-ide--stopped-slot buffer))
+        (project (and (eq claude-code-ide-side-window-scope 'project)
+                      (buffer-local-value 'claude-code-ide--stopped-project buffer))))
+    (or (null slot)
+        (memql slot (mapcar #'claude-code-ide-mcp-session-window-slot
+                            (if project
+                                (claude-code-ide-mcp--sessions-for-project project)
+                              (claude-code-ide-mcp--active-sessions))))
+        ;; The list holds the slot of BUFFER itself once
+        (> (cl-count slot (claude-code-ide--stopped-slots project)) 1))))
 
 (defun claude-code-ide--apply-pending-side-window-layout (&rest _)
   "Rebuild a saved tab's side panel after its layout scope changed."
   (let ((tab (assq 'current-tab (frame-parameter nil 'tabs))))
     (when (and claude-code-ide-use-side-window
                (alist-get 'claude-code-ide-layout-pending (cdr tab)))
-      (let ((claude-code-ide--swapping-side-windows t)
-            (last-buffer claude-code-ide--last-accessed-buffer)
-            (stopped (mapcar #'window-buffer
-                             (claude-code-ide--stopped-windows))))
-        ;; A saved copy's slot can have been reassigned while its tab was hidden.
-        (dolist (buffer stopped)
-          (with-current-buffer buffer
-            (setq claude-code-ide--stopped-slot nil)))
-        (dolist (buffer stopped)
-          (with-current-buffer buffer
-            (setq claude-code-ide--stopped-slot
-                  (claude-code-ide--assign-window-slot claude-code-ide--stopped-project))))
+      (let* ((claude-code-ide--swapping-side-windows t)
+             (last-buffer claude-code-ide--last-accessed-buffer)
+             (frame (selected-frame))
+             ;; A copy keeps a free slot: another frame can show the copy
+             ;; in it.  A copy that only a hidden tab showed during a
+             ;; scope change kept its old slot, which can be taken now.
+             (taken (cl-remove-if-not
+                     #'claude-code-ide--stopped-slot-taken-p
+                     (delete-dups (mapcar #'window-buffer
+                                          (claude-code-ide--stopped-windows)))))
+             (old-slots (mapcar (lambda (buffer)
+                                  (buffer-local-value 'claude-code-ide--stopped-slot buffer))
+                                taken)))
+        (claude-code-ide--reassign-stopped-slots taken)
         (unwind-protect
-            (progn
+            (let ((moved (cl-loop for buffer in taken
+                                  for old in old-slots
+                                  unless (eql old (buffer-local-value
+                                                   'claude-code-ide--stopped-slot buffer))
+                                  collect buffer)))
               (claude-code-ide--relayout-side-windows
                (claude-code-ide-mcp--active-sessions))
-              (setf (alist-get 'claude-code-ide-layout-pending (cdr tab)) nil))
+              (setf (alist-get 'claude-code-ide-layout-pending (cdr tab)) nil)
+              ;; All frames share the slot of a copy: rebuild each other
+              ;; frame that shows a copy whose slot changed
+              (dolist (other (frame-list))
+                (when (and (not (eq other frame))
+                           (cl-some (lambda (buffer) (get-buffer-window buffer other))
+                                    moved))
+                  (with-selected-frame other
+                    (claude-code-ide--relayout-side-windows
+                     (claude-code-ide-mcp--active-sessions))))))
           (setq claude-code-ide--last-accessed-buffer last-buffer))))))
 
 ;; `tab-bar-tab-post-select-functions' is only available from Emacs 30.
 (advice-add 'tab-bar-select-tab :after #'claude-code-ide--apply-pending-side-window-layout)
+
+(defun claude-code-ide-unload-function ()
+  "Remove the tab advice of the package before `unload-feature' unloads it.
+Return nil, so that the normal unload goes on."
+  (advice-remove 'tab-bar-select-tab #'claude-code-ide--apply-pending-side-window-layout)
+  nil)
 
 ;;;###autoload
 (defun claude-code-ide-set-side-window-scope (scope)
@@ -1694,32 +1751,51 @@ adopt the layout when selected."
                      (and (buffer-local-value 'claude-code-ide--stopped-project buffer)
                           (get-buffer-window buffer t)))
                    (buffer-list)))
-         (claude-code-ide--swapping-side-windows t))
-    (setq claude-code-ide-side-window-scope scope)
-    ;; Clear old allocations before using the allocator for the new scope.
-    (dolist (session sessions)
-      (setf (claude-code-ide-mcp-session-window-slot session) nil))
-    (dolist (buffer stopped)
-      (with-current-buffer buffer
-        (setq claude-code-ide--stopped-slot nil)))
-    (dolist (session sessions)
-      (setf (claude-code-ide-mcp-session-window-slot session)
-            (claude-code-ide--assign-window-slot
-             (claude-code-ide-mcp-session-project-dir session))))
-    (dolist (buffer stopped)
-      (with-current-buffer buffer
-        (setq claude-code-ide--stopped-slot
-              (claude-code-ide--assign-window-slot claude-code-ide--stopped-project))))
-    (when claude-code-ide-use-side-window
-      (let ((last-buffer claude-code-ide--last-accessed-buffer))
-        (unwind-protect
+         (claude-code-ide--swapping-side-windows t)
+         (last-buffer claude-code-ide--last-accessed-buffer)
+         (old-scope claude-code-ide-side-window-scope)
+         (old-slots (mapcar #'claude-code-ide-mcp-session-window-slot sessions))
+         (old-stopped-slots (mapcar (lambda (buffer)
+                                      (buffer-local-value 'claude-code-ide--stopped-slot buffer))
+                                    stopped))
+         (configurations (mapcar #'current-window-configuration (frame-list)))
+         (done nil))
+    (unwind-protect
+        (progn
+          (setq claude-code-ide-side-window-scope scope)
+          ;; Clear old allocations before using the allocator for the new scope.
+          (dolist (session sessions)
+            (setf (claude-code-ide-mcp-session-window-slot session) nil))
+          (dolist (buffer stopped)
+            (with-current-buffer buffer
+              (setq claude-code-ide--stopped-slot nil)))
+          (dolist (session sessions)
+            (setf (claude-code-ide-mcp-session-window-slot session)
+                  (claude-code-ide--assign-window-slot
+                   (claude-code-ide-mcp-session-project-dir session))))
+          (claude-code-ide--reassign-stopped-slots stopped)
+          (when claude-code-ide-use-side-window
             (dolist (frame (frame-list))
               (with-selected-frame frame
-                (dolist (tab (frame-parameter frame 'tabs))
-                  (unless (eq (car tab) 'current-tab)
-                    (setf (alist-get 'claude-code-ide-layout-pending (cdr tab)) t)))
                 (claude-code-ide--relayout-side-windows sessions)))
-          (setq claude-code-ide--last-accessed-buffer last-buffer)))))
+            ;; Mark the saved tabs only after every frame is rebuilt
+            (dolist (frame (frame-list))
+              (dolist (tab (frame-parameter frame 'tabs))
+                (unless (eq (car tab) 'current-tab)
+                  (setf (alist-get 'claude-code-ide-layout-pending (cdr tab)) t)))))
+          (setq done t))
+      (setq claude-code-ide--last-accessed-buffer last-buffer)
+      ;; An error or a quit during the rebuild: put back the old layout
+      (unless done
+        (setq claude-code-ide-side-window-scope old-scope)
+        (cl-mapc (lambda (session slot)
+                   (setf (claude-code-ide-mcp-session-window-slot session) slot))
+                 sessions old-slots)
+        (cl-mapc (lambda (buffer slot)
+                   (with-current-buffer buffer
+                     (setq claude-code-ide--stopped-slot slot)))
+                 stopped old-stopped-slots)
+        (mapc #'set-window-configuration configurations))))
   (message "Session layout: %s" scope))
 
 (defun claude-code-ide--stopped-buffers-p ()
@@ -1793,19 +1869,23 @@ tells; without it, a ghostel terminal that no window shows counts."
              (symbol-value 'ghostel--pending-redraw)
            (not (get-buffer-window buffer t))))))
 
+(defun claude-code-ide--set-window-view (window start point)
+  "Give WINDOW the START and the POINT, both within the size of its buffer."
+  (let ((size (with-current-buffer (window-buffer window) (point-max))))
+    (set-window-start window (min start size) t)
+    (set-window-point window (min point size))))
+
 (defun claude-code-ide--move-windows (from to)
   "Show the buffer TO in each window of the buffer FROM, in all frames.
 Each window keeps its start, its point and its dedicated flag."
-  (let ((size (with-current-buffer to (point-max))))
-    (dolist (window (get-buffer-window-list from nil t))
-      (let ((start (window-start window))
-            (point (window-point window))
-            (dedicated (window-dedicated-p window)))
-        (set-window-dedicated-p window nil)
-        (set-window-buffer window to)
-        (set-window-start window (min start size) t)
-        (set-window-point window (min point size))
-        (set-window-dedicated-p window dedicated)))))
+  (dolist (window (get-buffer-window-list from nil t))
+    (let ((start (window-start window))
+          (point (window-point window))
+          (dedicated (window-dedicated-p window)))
+      (set-window-dedicated-p window nil)
+      (set-window-buffer window to)
+      (claude-code-ide--set-window-view window start point)
+      (set-window-dedicated-p window dedicated))))
 
 (defun claude-code-ide--keep-stopped-buffer (buffer session)
   "Keep a read-only copy of BUFFER, the terminal of the stopped SESSION.
