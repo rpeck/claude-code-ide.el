@@ -44,6 +44,10 @@ Rules for all readers:
 
 `claude-code-ide-transcript-readers` maps a format to its reader. A new provider can add its reader there.
 
+- **A reader** is called with the file and ROOT. It returns `(:turns TURNS :meta META :end-record END)`, or only TURNS.
+- **END** marks the last record that gave a turn. A handover leg ends there, and the document leaves out the later records. For CC and Codex, END is a line number.
+- **A reader that returns only TURNS** works too. Its legs have no META and no END.
+
 ### CC transcripts
 
 - A turn comes from a record of type `user` or `assistant`.
