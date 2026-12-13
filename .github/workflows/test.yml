@@ -9,6 +9,7 @@ concurrency:
 jobs:
   format-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: jcs090218/setup-emacs@master
         with:
@@ -46,6 +47,7 @@ jobs:
 
   compile-and-test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
