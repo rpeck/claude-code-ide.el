@@ -245,6 +245,26 @@ in the block of another project."
            (set-frame-parameter nil 'tabs tabs)
            (kill-buffer copy)))))))
 
+(ert-deftest claude-code-ide-test-layout-pending-moves-slot-in-block-of-other-copy ()
+  "In `all' scope, a copy's slot in the block of another project's visible
+copy needs a change too, also when no instance of that project runs."
+  (claude-code-ide-side-window-tests--call-with-panel
+   (lambda (_sessions)
+     (let ((tabs (frame-parameter nil 'tabs))
+           ;; Project C owns block 32 through its copy; D's copy is stale there
+           (other (claude-code-ide-side-window-tests--copy "/tmp/cci-layout-c/" 32))
+           (copy (claude-code-ide-side-window-tests--copy "/tmp/cci-layout-d/" 33)))
+       (unwind-protect
+           (progn
+             (claude-code-ide--display-buffer-in-side-window other)
+             (claude-code-ide--display-buffer-in-side-window copy)
+             (claude-code-ide-side-window-tests--apply-pending)
+             (should (= 48 (buffer-local-value 'claude-code-ide--stopped-slot copy)))
+             (should (= 32 (buffer-local-value 'claude-code-ide--stopped-slot other))))
+         (set-frame-parameter nil 'tabs tabs)
+         (kill-buffer other)
+         (kill-buffer copy))))))
+
 (ert-deftest claude-code-ide-test-layout-pending-moves-stopped-slot-in-every-frame ()
   "A stopped buffer whose slot a session took gets a new slot in each frame.
 The test needs a graphic terminal for its second frame."

@@ -1686,12 +1686,16 @@ its slots."
         (> (cl-count slot (claude-code-ide--stopped-slots own)) 1)
         (and (eq claude-code-ide-side-window-scope 'all)
              (let ((block claude-code-ide--window-slot-block)
-                   (others (cl-set-difference
-                            (claude-code-ide-mcp--active-sessions)
-                            (claude-code-ide-mcp--sessions-for-project project))))
-               (cl-some (lambda (session)
-                          (when-let* ((other (claude-code-ide-mcp-session-window-slot session)))
-                            (= (floor other block) (floor slot block))))
+                   ;; The slots of the instances and visible copies of other projects
+                   (others (append
+                            (mapcar #'claude-code-ide-mcp-session-window-slot
+                                    (cl-set-difference
+                                     (claude-code-ide-mcp--active-sessions)
+                                     (claude-code-ide-mcp--sessions-for-project project)))
+                            (cl-set-difference (claude-code-ide--stopped-slots)
+                                               (claude-code-ide--stopped-slots project)))))
+               (cl-some (lambda (other)
+                          (and other (= (floor other block) (floor slot block))))
                         others))))))
 
 (defun claude-code-ide--call-with-layout-rollback (sessions stopped function)
