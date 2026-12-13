@@ -165,17 +165,25 @@
          (set-frame-parameter nil 'tabs tabs))))))
 
 (ert-deftest claude-code-ide-test-layout-unload-removes-tab-advice ()
-  "The unload function removes the tab advice, so a tab selection after
-an unload finds no void function, and the normal unload goes on."
+  "The unload function removes the tab advice and the load-time window
+hook, so a tab or window selection after an unload finds no void
+function, and the normal unload goes on.  `unload-feature' does not
+clean a `-functions' hook itself."
   (unwind-protect
       (progn
         (should (advice-member-p #'claude-code-ide--apply-pending-side-window-layout
                                  'tab-bar-select-tab))
+        (should (memq #'claude-code-ide--maybe-swap-side-windows
+                      (default-value 'window-selection-change-functions)))
         (should-not (claude-code-ide-unload-function))
         (should-not (advice-member-p #'claude-code-ide--apply-pending-side-window-layout
-                                     'tab-bar-select-tab)))
+                                     'tab-bar-select-tab))
+        (should-not (memq #'claude-code-ide--maybe-swap-side-windows
+                          (default-value 'window-selection-change-functions))))
     (advice-add 'tab-bar-select-tab :after
-                #'claude-code-ide--apply-pending-side-window-layout)))
+                #'claude-code-ide--apply-pending-side-window-layout)
+    (add-hook 'window-selection-change-functions
+              #'claude-code-ide--maybe-swap-side-windows)))
 
 (defun claude-code-ide-side-window-tests--copy (project slot)
   "Return a new stopped buffer of PROJECT with SLOT."
@@ -211,6 +219,31 @@ Another frame can show the buffer in that slot."
              (should (= 3 (window-parameter (get-buffer-window copy) 'window-slot))))
          (set-frame-parameter nil 'tabs tabs)
          (kill-buffer copy))))))
+
+(ert-deftest claude-code-ide-test-layout-pending-moves-stale-stopped-slot ()
+  "A saved tab gives a new slot to a copy whose old slot does not fit the scope.
+In `single' scope that is each slot but 0.  In `all' scope it is a slot
+in the block of another project."
+  (claude-code-ide-side-window-tests--call-with-panel
+   (lambda (sessions)
+     (pcase-dolist (`(,scope ,project ,old ,new)
+                    '((all "/tmp/cci-layout-b/" 5 17)
+                      (single "/tmp/cci-layout-a/" 3 0)))
+       (let ((tabs (frame-parameter nil 'tabs))
+             (claude-code-ide-side-window-scope scope)
+             (copy (claude-code-ide-side-window-tests--copy project old)))
+         (unwind-protect
+             (progn
+               (when (eq scope 'single)
+                 (dolist (session sessions)
+                   (setf (claude-code-ide-mcp-session-window-slot session) 0)))
+               (claude-code-ide--display-buffer-in-side-window copy)
+               (claude-code-ide-side-window-tests--apply-pending)
+               (should (equal (list scope new)
+                              (list scope (buffer-local-value
+                                           'claude-code-ide--stopped-slot copy)))))
+           (set-frame-parameter nil 'tabs tabs)
+           (kill-buffer copy)))))))
 
 (ert-deftest claude-code-ide-test-layout-pending-moves-stopped-slot-in-every-frame ()
   "A stopped buffer whose slot a session took gets a new slot in each frame.
@@ -299,12 +332,45 @@ does not keep the view of the deleted window in the buffer."
                (claude-code-ide--display-buffer-in-side-window
                 (claude-code-ide-mcp-session-buffer session)))
              (claude-code-ide--display-buffer-in-side-window copy)
-             (let ((before (state)))
+             (let ((before (state))
+                   (syncs 0))
                (should (= 5 (length (window-list))))
                (cl-letf (((symbol-function 'claude-code-ide--display-buffer-in-side-window)
-                          (lambda (_buffer) (error "cci-test display error"))))
+                          (lambda (_buffer) (error "cci-test display error")))
+                         ((symbol-function 'claude-code-ide--sync-all-session-windows)
+                          (lambda () (cl-incf syncs))))
                  (should-error (claude-code-ide-set-side-window-scope 'single)))
-               (should (equal before (state)))))
+               (should (equal before (state)))
+               ;; The CLIs get the sizes of the restored windows again
+               (should (> syncs 0))))
+         (kill-buffer copy))))))
+
+(ert-deftest claude-code-ide-test-layout-pending-restores-state-after-display-error ()
+  "An error in the rebuild of a saved tab restores the slots, the windows,
+and the mark of the tab."
+  (claude-code-ide-side-window-tests--call-with-panel
+   (lambda (sessions)
+     (let ((tabs (frame-parameter nil 'tabs))
+           ;; Slot 1 is the slot of the second session of project A
+           (copy (claude-code-ide-side-window-tests--copy "/tmp/cci-layout-a/" 1)))
+       (unwind-protect
+           (cl-flet ((state ()
+                       (list (buffer-local-value 'claude-code-ide--stopped-slot copy)
+                             (mapcar (lambda (window)
+                                       (list window (window-buffer window)
+                                             (window-parameter window 'window-slot)))
+                                     (window-list)))))
+             (claude-code-ide--display-buffer-in-side-window
+              (claude-code-ide-mcp-session-buffer (car sessions)))
+             (claude-code-ide--display-buffer-in-side-window copy)
+             (let ((before (state)))
+               (cl-letf (((symbol-function 'claude-code-ide--display-buffer-in-side-window)
+                          (lambda (_buffer) (error "cci-test display error"))))
+                 (should-error (claude-code-ide-side-window-tests--apply-pending)))
+               (should (equal before (state)))
+               (should (alist-get 'claude-code-ide-layout-pending
+                                  (cdr (assq 'current-tab (frame-parameter nil 'tabs)))))))
+         (set-frame-parameter nil 'tabs tabs)
          (kill-buffer copy))))))
 
 (provide 'claude-code-ide-side-window-tests)
