@@ -1632,7 +1632,7 @@ gets its initialize request at once."
   (let* ((server (claude-code-ide-codex-events--server-create))
          (default-directory (file-name-as-directory (or directory (expand-file-name "~"))))
          (process-environment (cons "OPENAI_API_KEY" process-environment))
-         (process (make-process
+         (process (claude-code-ide-make-process
                    :name "cci-codex-app-server"
                    :command (append (list claude-code-ide-codex-events-program "app-server") args)
                    :connection-type 'pipe

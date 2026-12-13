@@ -752,6 +752,13 @@ CONTENT is a JSON value as text; FIELDS are extra \"key\":value texts."
             (should (eq (car (claude-code-ide-tests--state status)) 'working)))
         (kill-buffer terminal)))))
 
+(defun claude-code-ide-tests--hook-log (dir)
+  "Return the text of hook-errors.log in DIR, or nil when there is none.
+A test of parallel writers compares it with nil, so that a failure
+shows why the script dropped an event."
+  (let ((log (expand-file-name "hook-errors.log" dir)))
+    (and (file-exists-p log) (claude-code-ide-session-registry--file-string log))))
+
 (ert-deftest claude-code-ide-test-status-hook-script ()
   "The script numbers parallel events without gaps, prints nothing, exits 0."
   (claude-code-ide-tests--with-status
@@ -781,8 +788,9 @@ CONTENT is a JSON value as text; FIELDS are extra \"key\":value texts."
                     (buffer-string))))
            (files (directory-files dir nil "\\`n1-[0-9]+-Stop\\.json\\'")))
       (should (equal output '(0 "")))
-      (should (equal (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
-                     (number-sequence 1 20)))
+      (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
+                           (claude-code-ide-tests--hook-log dir))
+                     (list (number-sequence 1 20) nil)))
       (should (equal (claude-code-ide-session-status--read-event (expand-file-name (car files) dir))
                      '((n . 1))))
       ;; A directory that cannot be made: still no output and exit 0
@@ -791,6 +799,33 @@ CONTENT is a JSON value as text; FIELDS are extra \"key\":value texts."
                                    (format "echo '{}' | sh %s /dev/null/x n2 Stop"
                                            (shell-quote-argument script)))))
         (should (equal (buffer-string) ""))))))
+
+(ert-deftest claude-code-ide-test-status-hook-mkdir-is-no-lock ()
+  "Parallel writers number their events without gaps when mkdir claims too much.
+The mkdir of uutils (Ubuntu 25.10 and later) can report success to two
+processes that make one folder at once.  Here mkdir always reports
+success, the worst case; the file own of the lock must decide."
+  (claude-code-ide-tests--with-status
+    (claude-code-ide-session-status--install-script)
+    (let* ((script (claude-code-ide-session-status--script-file))
+           (dir (expand-file-name "events" registry-dir))
+           (bin (expand-file-name "bin" registry-dir))
+           (process-environment
+            (progn
+              (make-directory bin t)
+              (with-temp-file (expand-file-name "mkdir" bin)
+                (insert "#!/bin/sh\n" (shell-quote-argument (executable-find "mkdir")) " \"$@\"\nexit 0\n"))
+              (set-file-modes (expand-file-name "mkdir" bin) #o700)
+              (cons (concat "PATH=" bin ":" (getenv "PATH")) process-environment))))
+      (with-temp-buffer
+        (should (zerop (call-process
+                        "sh" nil t nil "-c"
+                        (format "i=0; while [ $i -lt 20 ]; do echo '{}' | sh %s %s n8 Stop & i=$((i+1)); done; wait"
+                                (shell-quote-argument script) (shell-quote-argument dir))))))
+      (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
+                                   (directory-files dir nil "\\`n8-[0-9]+-Stop\\.json\\'"))
+                           (claude-code-ide-tests--hook-log dir))
+                     (list (number-sequence 1 20) nil))))))
 
 (defconst claude-code-ide-tests--script-writers 20
   "Parallel writers that a hook script must serve without a lost event.")
@@ -817,7 +852,7 @@ lock."
     (dolist (part '("start=$(date +%s)" "now=$(date +%s)" "-gt \"$limit\" ] || [ \"$tries\" -ge \"$cap\""
                     "if [ \"$waited\" -lt 0 ]; then waited=$((limit + 1)); fi"
                     "if [ -z \"$start\" ] && [ -n \"$now\" ]; then start=$now; fi"
-                    "mkdir \"$lock.break\"" "rmdir \"$lock.break\""
+                    "claim \"$lock.break\"" "release \"$lock.break\"" "rmdir \"$1\"' sh"
                     "sh -c 'echo $$ > \"$1/pid\"" "mv -f \"$log\" \"$log.1\"" "sleep 0.05"))
       (should (string-search part script)))
     (should (>= limit (* (1- claude-code-ide-tests--script-writers)
@@ -1725,13 +1760,16 @@ gives up at its limit."
             (make-directory lock t)
             (with-temp-file (expand-file-name "pid" lock) (insert "999999\n"))
             (with-temp-buffer
+              ;; The loop runs under /bin/sh: the wait of dash never returns in
+              ;; a child of Emacs 28 on macOS (SIGCHLD stays blocked)
               (should (zerop (call-process
-                              shell nil t nil "-c"
+                              "/bin/sh" nil t nil "-c"
                               (format "i=0; while [ $i -lt 5 ]; do echo '{}' | %s %s %s n7 Stop & i=$((i+1)); done; wait"
                                       shell (shell-quote-argument script) (shell-quote-argument dir))))))
-            (should (equal (mapcar (lambda (file) (string-to-number (substring file 3 11)))
-                                   (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
-                           '(1 2 3 4 5)))))))))
+            (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
+                                         (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
+                                 (claude-code-ide-tests--hook-log dir))
+                           '((1 2 3 4 5) nil)))))))))
 
 (ert-deftest claude-code-ide-test-status-hook-clock-steps-back ()
   "A clock that steps back counts as the end of the wait."

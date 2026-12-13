@@ -22,7 +22,7 @@
 (require 'claude-code-ide-codex-tests)
 
 (defun claude-code-ide-codex-resume-tests--saved (home time id cwd &optional mtime source
-                                                        meta-id)
+                                                       meta-id)
   "Write a rollout of ID under HOME at TIME, with the session record of CWD.
 Its modification time becomes MTIME, else TIME.  SOURCE is the source
 of the record, \"cli\" by default.  The record holds META-ID, else ID.

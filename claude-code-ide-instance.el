@@ -65,6 +65,16 @@ nil gives the empty string; a symbol gives its name."
    ((symbolp value) (symbol-name value))
    (t (format "%s" value))))
 
+(defun claude-code-ide-make-process (&rest args)
+  "Call `make-process' with ARGS; signal `file-missing' for a missing program.
+Some builds (Emacs 28 on GNU/Linux) start a missing program without an
+error, and the process exits with code 127 later.  The callers need
+the error at once, on every system."
+  (let ((program (car (plist-get args :command))))
+    (unless (executable-find program)
+      (signal 'file-missing (list "Searching for program" "No such file or directory" program))))
+  (apply #'make-process args))
+
 ;;; Descriptor
 
 (cl-defstruct (claude-code-ide-instance

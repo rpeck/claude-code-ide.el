@@ -712,8 +712,12 @@ fallback: a secret that another process can guess protects nothing."
           ;; The device cannot seek, so read from its start with a limit
           (insert-file-contents-literally device nil nil count)
         (file-error
-         (error "Cannot make an MCP secret: cannot read random bytes from %s: %s"
-                device (error-message-string err))))
+         ;; Emacs 28 reads no part of a file that is not a regular file; `head' can
+         (unless (eql 0 (ignore-errors
+                          (let ((coding-system-for-read 'binary))
+                            (call-process "head" device t nil "-c" (number-to-string count)))))
+           (error "Cannot make an MCP secret: cannot read random bytes from %s: %s"
+                  device (error-message-string err)))))
       (unless (= (buffer-size) count)
         (error "Cannot make an MCP secret: %s gave %d of %d random bytes"
                device (buffer-size) count))

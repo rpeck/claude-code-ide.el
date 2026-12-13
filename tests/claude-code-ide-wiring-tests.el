@@ -2229,6 +2229,18 @@ The target of a handover binds `claude-code-ide--replace-copy-of' to its source.
           (should-not (advice-member-p function 'claude-code-ide--keep-stopped-buffer)))
       (advice-add 'claude-code-ide--keep-stopped-buffer :filter-return function))))
 
+(ert-deftest claude-code-ide-test-wiring-make-process-missing-program ()
+  "A missing program fails at once, on every system.
+Some builds (Emacs 28 on GNU/Linux) start it without an error, and the
+process exits with code 127 later."
+  (cl-letf (((symbol-function 'make-process)
+             (lambda (&rest args) (list :started (plist-get args :command)))))
+    (should (eq (car (should-error (claude-code-ide-make-process
+                                    :name "cci-test" :command '("/nonexistent/cci-test-tool"))))
+                'file-missing))
+    (should (equal (claude-code-ide-make-process :name "cci-test" :command '("sh" "-c" "true"))
+                   '(:started ("sh" "-c" "true"))))))
+
 (provide 'claude-code-ide-wiring-tests)
 
 ;;; claude-code-ide-wiring-tests.el ends here
