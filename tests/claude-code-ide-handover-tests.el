@@ -4913,8 +4913,8 @@ dialog are unsure."
       (claude-code-ide-instance-unregister "cci-test-src")
       (should (eq (plist-get (claude-code-ide-handover--source-draft run) :status) 'unsure)))))
 
-(ert-deftest claude-code-ide-test-handover-source-draft-screen-without-codex ()
-  "The screen of a Claude Code source has the size of its terminal without the Codex file."
+(ert-deftest claude-code-ide-test-handover-source-draft-screen-of-backend ()
+  "The screen of a Claude Code source has the size that its terminal backend gives."
   (claude-code-ide-handover-tests--with
     (let* ((instance (claude-code-ide-handover-tests--add "cci-test-src" 'claude worktree 'idle))
            (run (claude-code-ide-handover--run-create :id "cci-test-run" :source-id "cci-test-src"
@@ -4923,8 +4923,7 @@ dialog are unsure."
       (with-current-buffer (claude-code-ide-instance-buffer instance)
         (dotimes (i 100) (insert (format "line %d\n" (1+ i))))
         (setq-local ghostel--term-rows 3))
-      (cl-letf (((symbol-function 'claude-code-ide-codex--screen-text) nil)
-                ((symbol-function 'claude-code-ide-handover--read-draft)
+      (cl-letf (((symbol-function 'claude-code-ide-handover--read-draft)
                  (lambda (_provider text) (setq screen text) '(:status none))))
         (claude-code-ide-handover--source-draft run))
       ;; The last 3 lines: two lines of text and the empty line after the last newline

@@ -25,8 +25,8 @@
 ;; The screen of the terminal buffer of a CLI: its windows on a display,
 ;; its size from the terminal backend (vterm, eat, ghostel) or from the
 ;; windows, and its text.  Nothing here depends on the CLI, so the
-;; screen reads of every provider use it: the dialog scan of Codex and
-;; the draft read of a handover source.
+;; screen reads of every provider use it: the dialog scan and the status
+;; events of Codex, and the draft read of a handover source.
 
 ;;; Code:
 

@@ -1527,7 +1527,7 @@ and the size of the screen is sure
   (pcase claude-code-ide-codex-events-approval-end
     ('screen t)
     ('event nil)
-    (_ (and (claude-code-ide-screen-whole-p buffer) t))))
+    (_ (claude-code-ide-screen-whole-p buffer))))
 
 (defun claude-code-ide-codex-events--read-screen (launch instance now)
   "Read the terminal of INSTANCE for a dialog and note it in LAUNCH at NOW.

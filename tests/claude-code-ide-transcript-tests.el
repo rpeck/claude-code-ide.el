@@ -180,6 +180,17 @@ A tool call of the import becomes a tool line; its result is left out."
       (should (equal (claude-code-ide-transcript-read file 'cci-test-full) turns))
       (should (equal (claude-code-ide-transcript-read file 'cci-test-turns) turns)))))
 
+(ert-deftest claude-code-ide-test-transcript-readers-after-reload ()
+  "A reader list kept by a reload gets the full readers; other entries stay."
+  (let ((other (lambda (_file _root) nil)))
+    (should (equal (claude-code-ide-transcript--upgrade-readers
+                    `((claude . claude-code-ide-transcript-read-claude)
+                      (codex . claude-code-ide-transcript-read-codex)
+                      (cci-test . ,other)))
+                   `((claude . claude-code-ide-transcript--read-claude-full)
+                     (codex . claude-code-ide-transcript--read-codex-full)
+                     (cci-test . ,other))))))
+
 (ert-deftest claude-code-ide-test-transcript-format-and-read ()
   "The format comes from the file, and `claude-code-ide-transcript-read' uses it."
   (should (eq (claude-code-ide-transcript-format

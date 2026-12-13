@@ -130,6 +130,7 @@ emacsclient -s cci-live -e '(claude-code-ide-live-tests-run "handover-chain" "/a
 |---|---|
 | `handover-chain` | CC → Codex with `claude-sessions`, Codex → CC, and the chain of three legs. |
 | `handover-file-reference` | CC → Codex with `claude-code-ide-handover-session-server` nil. |
+| `handover-draft-eat`, `-vterm` | CC → Codex → CC, each source with an unsent draft in its input box. Each handover stops at `needs-user/unsent-draft` with the draft, `carry` resolves it, and the document holds the draft. |
 | `handover-hooks-not-trusted` | A coordinator handover to Codex without trusted hooks gets `hooks-not-trusted`, twice: before and after the real check. |
 | `handover-stray` | A process in the worktree gives `needs-user/strays`; `end` ends it, and the handover commits. `end` ends every stray, so the strays must be exactly the `sleep` of the test. Else the test fails and ends nothing. |
 | `handover-ghostel-sources-end` | In ghostel, CC → Codex and then Codex → CC. Each handover ends the CLI process of its source (by its recorded PID). |
