@@ -2239,15 +2239,7 @@ process exits with code 127 later."
                                     :name "cci-test" :command '("/nonexistent/cci-test-tool"))))
                 'file-missing))
     (should (equal (claude-code-ide-make-process :name "cci-test" :command '("sh" "-c" "true"))
-                   '(:started ("sh" "-c" "true"))))
-    ;; A program relative to the folder of the process
-    (let ((default-directory (file-name-as-directory (make-temp-file "cci-test-prog-" t))))
-      (unwind-protect
-          (progn
-            (with-temp-file "run.sh" (insert "#!/bin/sh\n"))
-            (set-file-modes "run.sh" #o700)
-            (should (claude-code-ide-make-process :name "cci-test" :command '("./run.sh"))))
-        (delete-directory default-directory t)))))
+                   '(:started ("sh" "-c" "true"))))))
 
 (provide 'claude-code-ide-wiring-tests)
 

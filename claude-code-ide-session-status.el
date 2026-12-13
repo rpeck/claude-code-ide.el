@@ -297,6 +297,9 @@ the launch), and $prefix and $suffix of the event file name.
   # success to two processes at once.  The file own decides: noclobber
   # makes the shell itself create it with O_EXCL
   claim() { mkdir \"$1\" && (set -C; : > \"$1/own\"); }
+  # By name, not rm -rf: an own that a late writer made stops the rmdir,
+  # and that writer holds the lock
+  release() { rm -f \"$1/pid\" \"$1/own\"; rmdir \"$1\"; }
   until claim \"$lock\"; do
     tries=$((tries + 1))
     now=$(date +%%s)
@@ -312,8 +315,8 @@ the launch), and $prefix and $suffix of the event file name.
       checked=$waited
       holder=$(cat \"$lock/pid\")
       if [ -n \"$holder\" ] && ! kill -0 \"$holder\" && claim \"$lock.break\"; then
-        if [ \"$(cat \"$lock/pid\")\" = \"$holder\" ]; then rm -rf \"$lock\"; fi
-        rm -rf \"$lock.break\"
+        if [ \"$(cat \"$lock/pid\")\" = \"$holder\" ]; then release \"$lock\"; fi
+        release \"$lock.break\"
         continue
       fi
     fi
@@ -336,7 +339,8 @@ case $seq in \"\"|*[!0-9]*) seq=0 ;; esac
 seq=$((seq + 1))
 echo \"$seq\" > \"$2.tmp\" && mv -f \"$2.tmp\" \"$2\"
 mv \"$3\" \"$4$(printf %%08d \"$seq\")$5\" || rm -f \"$3\"
-rm -rf \"$1\"' sh \"$lock\" \"$seqfile\" \"$tmp\" \"$prefix\" \"$suffix\"
+rm -f \"$1/pid\" \"$1/own\"
+rmdir \"$1\"' sh \"$lock\" \"$seqfile\" \"$tmp\" \"$prefix\" \"$suffix\"
   rm -f \"$tmp\"
 " limit cap limit break cap)))
 

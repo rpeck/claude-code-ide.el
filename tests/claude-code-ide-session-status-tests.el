@@ -852,7 +852,7 @@ lock."
     (dolist (part '("start=$(date +%s)" "now=$(date +%s)" "-gt \"$limit\" ] || [ \"$tries\" -ge \"$cap\""
                     "if [ \"$waited\" -lt 0 ]; then waited=$((limit + 1)); fi"
                     "if [ -z \"$start\" ] && [ -n \"$now\" ]; then start=$now; fi"
-                    "claim \"$lock.break\"" "rm -rf \"$lock.break\""
+                    "claim \"$lock.break\"" "release \"$lock.break\"" "rmdir \"$1\"' sh"
                     "sh -c 'echo $$ > \"$1/pid\"" "mv -f \"$log\" \"$log.1\"" "sleep 0.05"))
       (should (string-search part script)))
     (should (>= limit (* (1- claude-code-ide-tests--script-writers)

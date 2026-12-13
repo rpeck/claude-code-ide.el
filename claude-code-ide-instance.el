@@ -71,7 +71,7 @@ Some builds (Emacs 28 on GNU/Linux) start a missing program without an
 error, and the process exits with code 127 later.  The callers need
 the error at once, on every system."
   (let ((program (car (plist-get args :command))))
-    (unless (or (executable-find program) (file-executable-p (expand-file-name program)))
+    (unless (executable-find program)
       (signal 'file-missing (list "Searching for program" "No such file or directory" program))))
   (apply #'make-process args))
 

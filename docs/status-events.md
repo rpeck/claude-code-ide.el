@@ -53,6 +53,7 @@ The Claude Code hook script and the Codex hook script share one lock section. Em
 - **The claim.** A hook holds the lock when it makes the folder `<lock>` and then creates the file `<lock>/own` with noclobber (`set -C`).
   - `mkdir` alone is not enough. The `mkdir` of uutils (the default on Ubuntu 25.10 and later) can report success to two processes that make one folder at once.
   - The shell creates `own` itself with `O_EXCL`, so only one hook gets it.
+  - The release deletes `pid` and `own` by name, then the empty folder. An `own` that a late hook made in the meantime stops that delete, and that hook holds the lock.
 - **Few processes.** A try runs `mkdir`, a subshell that creates `<lock>/own`, one `date`, and one `sleep 0.05`. The `pid` of the holder is read once a second at most.
 - **Giving up.** The hook removes its temporary file, drops its event, and exits with 0. So it never fails the tool call of the CLI. It writes one line to `hook-errors.log` in the events folder. At 64 KiB the log moves to `hook-errors.log.1` (one old generation) first.
 - **The status buffer shows dropped events.** When the logs (of Claude Code and Codex, with their `.1` files) have lines that you did not look at, the first line of the status buffer says how many events were dropped. RET on that line shows the log and clears the notice.
