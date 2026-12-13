@@ -1793,6 +1793,18 @@ Applying one report twice gives the same entry."
              claude-code-ide-session-registry--keys)
     keys))
 
+(defun claude-code-ide-session-registry--conversation-runs-p (entry)
+  "Return non-nil when ENTRY's provider conversation runs in this Emacs.
+A conversation can have a different instance ID after a manual resume."
+  (let ((native-id (claude-code-ide-session-registry-entry-session-id entry))
+        (provider (claude-code-ide-session-registry-entry-provider entry)))
+    (and native-id
+         (cl-some (lambda (instance)
+                    (and (eq provider (claude-code-ide-instance-provider instance))
+                         (equal native-id (claude-code-ide-instance-native-id instance))
+                         (claude-code-ide-instance-live-p instance)))
+                  (claude-code-ide-instances)))))
+
 (defun claude-code-ide-session-registry--on-kill-emacs ()
   "Close the entries of the sessions that run in this Emacs.
 After a normal exit they are `closed'; after a crash this never runs
@@ -2091,7 +2103,8 @@ entry that the last Emacs closed at its exit (such an exit can also
 come from a signal), or an entry whose last restore failed.  Entries
 of another host or of another live Emacs, entries that run in this
 Emacs, entries whose process still runs (its ID and start time), and
-entries whose session id a running Claude Code CLI has are left alone.
+entries whose conversation runs under another instance ID are left alone,
+as are session IDs of running Claude Code CLIs.
 A `failed' entry that failed `claude-code-ide-session-registry-restore-attempts'
 times in a row is left alone too, until a reopen by hand starts it.
 So are the entries that a handover holds; see
@@ -2114,6 +2127,7 @@ computes one."
                      (claude-code-ide-session-registry--restore-context-exit-keys context)))
          (not (member (claude-code-ide-session-registry-entry-key entry)
                       (claude-code-ide-session-registry--restore-context-live-keys context)))
+         (not (claude-code-ide-session-registry--conversation-runs-p entry))
          ;; The handover recovery starts the legs of an unfinished chain
          (not (claude-code-ide-session-registry--handover-blocks-p entry))
          (not (claude-code-ide-session-registry--owner-live-p entry cache))
@@ -2571,7 +2585,8 @@ committed source must never run next to its target), unless it is
     (unless id
       (user-error "No conversation is known for %s, so nothing can be resumed"
                   (claude-code-ide-session-registry--describe entry)))
-    (when (claude-code-ide-session-registry--instance-runs-p key)
+    (when (or (claude-code-ide-session-registry--instance-runs-p key)
+              (claude-code-ide-session-registry--conversation-runs-p entry))
       (signal 'claude-code-ide-session-registry-running
               (list (format "%s runs already"
                             (claude-code-ide-session-registry--describe entry)))))
@@ -2712,38 +2727,44 @@ asked for; see `claude-code-ide-session-registry--start-entry'.  The
 last start reports the result."
   (let ((run (claude-code-ide-session-registry--restore-run-create
               :remaining (length entries)
-              :unknown (mapcar #'claude-code-ide-session-registry--describe unknown)))
-        (delay 0))
+              :unknown (mapcar #'claude-code-ide-session-registry--describe unknown))))
     (if (null entries)
         (message "%s" (claude-code-ide-session-registry--restore-summary run))
-      (dolist (entry entries)
-        (run-with-timer
-         delay nil
-         (lambda ()
-           (condition-case err
-               (let ((current (claude-code-ide-session-registry--find
-                               (claude-code-ide-session-registry--entries)
-                               (claude-code-ide-session-registry-entry-key entry))))
-                 ;; The claim under the lock: another Emacs that
-                 ;; restores at the same time skips the entry
-                 (if (not (and (claude-code-ide-session-registry--still-restorable-p entry current)
-                               (claude-code-ide-session-registry--claim-restore current)))
+      ;; A launch can yield to timers while reading provider configuration
+      ;; or initializing its terminal.  Queue its successor only after it
+      ;; returns, so those waits cannot nest all the remaining launches.
+      (cl-labels
+          ((schedule-next
+             (delay)
+             (let ((entry (pop entries)))
+               (run-with-timer
+                delay nil
+                (lambda ()
+                  (condition-case err
+                      (let ((current (claude-code-ide-session-registry--find
+                                      (claude-code-ide-session-registry--entries)
+                                      (claude-code-ide-session-registry-entry-key entry))))
+                        ;; The claim under the lock: another Emacs that
+                        ;; restores at the same time skips the entry
+                        (if (not (and (claude-code-ide-session-registry--still-restorable-p entry current)
+                                      (claude-code-ide-session-registry--claim-restore current)))
+                            (push (claude-code-ide-session-registry--describe entry)
+                                  (claude-code-ide-session-registry--restore-run-skipped run))
+                          (if interactive
+                              (claude-code-ide-session-registry--start-entry current prompt interactive)
+                            (claude-code-ide-session-registry--start-entry current prompt))
+                          (cl-incf (claude-code-ide-session-registry--restore-run-started run))))
+                    (claude-code-ide-session-registry-running
                      (push (claude-code-ide-session-registry--describe entry)
-                           (claude-code-ide-session-registry--restore-run-skipped run))
-                   (if interactive
-                       (claude-code-ide-session-registry--start-entry current prompt interactive)
-                     (claude-code-ide-session-registry--start-entry current prompt))
-                   (cl-incf (claude-code-ide-session-registry--restore-run-started run))))
-             (claude-code-ide-session-registry-running
-              (push (claude-code-ide-session-registry--describe entry)
-                    (claude-code-ide-session-registry--restore-run-skipped run)))
-             ((error quit)
-              (push (format "%s: %s" (claude-code-ide-session-registry--describe entry)
-                            (if (eq (car err) 'quit) "quit" (error-message-string err)))
-                    (claude-code-ide-session-registry--restore-run-failed run))))
-           (when (zerop (cl-decf (claude-code-ide-session-registry--restore-run-remaining run)))
-             (message "%s" (claude-code-ide-session-registry--restore-summary run)))))
-        (setq delay (+ delay claude-code-ide-session-registry--restore-interval))))))
+                           (claude-code-ide-session-registry--restore-run-skipped run)))
+                    ((error quit)
+                     (push (format "%s: %s" (claude-code-ide-session-registry--describe entry)
+                                   (if (eq (car err) 'quit) "quit" (error-message-string err)))
+                           (claude-code-ide-session-registry--restore-run-failed run))))
+                  (if (zerop (cl-decf (claude-code-ide-session-registry--restore-run-remaining run)))
+                      (message "%s" (claude-code-ide-session-registry--restore-summary run))
+                    (schedule-next claude-code-ide-session-registry--restore-interval)))))))
+        (schedule-next 0)))))
 
 ;;;###autoload
 (defun claude-code-ide-restore-sessions (&optional pick)
