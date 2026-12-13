@@ -761,20 +761,18 @@ shows why the script dropped an event."
 
 (defun claude-code-ide-tests--marked-script (directory)
   "Write a copy of the status hook script with marks into DIRECTORY; return it.
-Temporary, to find where an event goes on CI.  Each writer appends to
-diag-PID in its events folder: start, sub, the failures of mktemp and
-cat, the exit status of the holder, and the exit status of the subshell."
+Temporary, to find where an event goes on CI.  The holder appends
+\"in N\" and \"out N\" to the file SEQFILE.diag, and a waiter that breaks
+a lock appends \"break PID\"."
   (let ((file (expand-file-name "marked.sh" directory))
         (text (claude-code-ide-session-registry--file-string
                (claude-code-ide-session-status--script-file))))
-    (dolist (pair '(("exec 2>/dev/null >/dev/null\n(\n"
-                     . "exec 2>/dev/null >/dev/null\necho start > \"$1/diag-$\"\n(\n  echo sub >> \"$1/diag-$\"\n")
-                    ("tmp=$(mktemp \"$dir/.$nonce.in.XXXXXX\") || exit 0"
-                     . "tmp=$(mktemp \"$dir/.$nonce.in.XXXXXX\") || { echo \"mktemp $?\" >> \"$dir/diag-$\"; exit 0; }")
-                    ("cat > \"$tmp\" || { rm -f \"$tmp\"; exit 0; }"
-                     . "cat > \"$tmp\" || { echo \"cat $?\" >> \"$dir/diag-$\"; rm -f \"$tmp\"; exit 0; }")
-                    ("\n  rm -f \"$tmp\"\n)\n"
-                     . "\n  echo \"child $?\" >> \"$dir/diag-$\"\n  rm -f \"$tmp\"\n)\necho \"after $?\" >> \"$1/diag-$\"\n")))
+    (dolist (pair '(("then rm -rf \"$lock\"; fi"
+                     . "then echo \"break $holder\" >> \"$seqfile.diag\"; rm -rf \"$lock\"; fi")
+                    ("echo \"$seq\" > \"$2.tmp\" && mv -f \"$2.tmp\" \"$2\""
+                     . "echo \"in $seq\" >> \"$2.diag\"\necho \"$seq\" > \"$2.tmp\" && mv -f \"$2.tmp\" \"$2\"")
+                    ("rm -rf \"$1\"' sh"
+                     . "echo \"out $seq\" >> \"$2.diag\"\nrm -rf \"$1\"' sh")))
       (unless (string-search (car pair) text)
         (error "Mark point not found: %s" (car pair)))
       (setq text (string-replace (car pair) (cdr pair) text)))
@@ -782,13 +780,12 @@ cat, the exit status of the holder, and the exit status of the subshell."
     file))
 
 (defun claude-code-ide-tests--hook-marks (dir)
-  "Return the marks of each writer in DIR that did not end normally."
+  "Return the marks in the .diag files of DIR, on one line each."
   (mapconcat
    (lambda (file)
-     (let ((marks (string-join (split-string (claude-code-ide-session-registry--file-string file)) " ")))
-       (unless (equal marks "start sub child 0 after 0")
-         (format "%s: %s" (file-name-nondirectory file) marks))))
-   (directory-files dir t "\\`diag-")
+     (format "%s: %s" (file-name-nondirectory file)
+             (string-join (split-string (claude-code-ide-session-registry--file-string file) "\n" t) ", ")))
+   (directory-files dir t "\\.diag\\'")
    " | "))
 
 (defun claude-code-ide-tests--hook-dir-state (dir)
