@@ -759,6 +759,22 @@ shows why the script dropped an event."
   (let ((log (expand-file-name "hook-errors.log" dir)))
     (and (file-exists-p log) (claude-code-ide-session-registry--file-string log))))
 
+(defun claude-code-ide-tests--hook-traces (dir)
+  "Return the seq lines of each trace in DIR, and each trace that publishes no event.
+Temporary, to find where an event goes on CI."
+  (mapconcat
+   (lambda (file)
+     (let ((text (claude-code-ide-session-registry--file-string file)))
+       (if (string-match-p "mv [^\n]*-[0-9]\\{8\\}-Stop\\.json" text)
+           (format "%s: %s" (file-name-nondirectory file)
+                   (mapconcat #'identity
+                              (seq-filter (lambda (line) (string-match-p "seq=" line))
+                                          (split-string text "\n"))
+                              " | "))
+         (format "%s (NO EVENT):\n%s" (file-name-nondirectory file) text))))
+   (directory-files dir t "\\`trace-")
+   "\n"))
+
 (defun claude-code-ide-tests--hook-dir-state (dir)
   "Return the names in DIR, with the text of each counter file, for a failure message."
   (format "%S" (mapcar (lambda (name)
@@ -772,7 +788,16 @@ shows why the script dropped an event."
   "The script numbers parallel events without gaps, prints nothing, exits 0."
   (claude-code-ide-tests--with-status
     (claude-code-ide-session-status--install-script)
-    (let* ((script (claude-code-ide-session-status--script-file))
+    (let* ((script (let ((traced (expand-file-name "traced.sh" registry-dir)))
+                     ;; Temporary: each writer writes a shell trace
+                     (with-temp-file traced
+                       (insert (replace-regexp-in-string
+                                "^exec 2>/dev/null >/dev/null$"
+                                "exec 2>>\"$1/trace-$\" >/dev/null; set -x"
+                                (claude-code-ide-session-registry--file-string
+                                 (claude-code-ide-session-status--script-file))
+                                t t)))
+                     traced))
            (dir (expand-file-name "events" registry-dir))
            ;; The script gives up after a time limit.  Here `sleep'
            ;; returns only when the lock is free, so each writer tries
@@ -797,17 +822,19 @@ shows why the script dropped an event."
                     (buffer-string))))
            (files (directory-files dir nil "\\`n1-[0-9]+-Stop\\.json\\'")))
       (should (equal output '(0 "")))
-      (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
-        (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
-                             (claude-code-ide-tests--hook-log dir))
-                       (list (number-sequence 1 20) nil))))
+      (ert-info ((claude-code-ide-tests--hook-traces dir) :prefix "Traces: ")
+        (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
+          (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
+                               (claude-code-ide-tests--hook-log dir))
+                         (list (number-sequence 1 20) nil)))))
       (should (equal (claude-code-ide-session-status--read-event (expand-file-name (car files) dir))
                      '((n . 1))))
       ;; A directory that cannot be made: still no output and exit 0
       (with-temp-buffer
         (should (= 0 (call-process "sh" nil t nil "-c"
                                    (format "echo '{}' | sh %s /dev/null/x n2 Stop"
-                                           (shell-quote-argument script)))))
+                                           (shell-quote-argument
+                                            (claude-code-ide-session-status--script-file))))))
         (should (equal (buffer-string) ""))))))
 
 (defconst claude-code-ide-tests--script-writers 20
