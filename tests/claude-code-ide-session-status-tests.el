@@ -759,49 +759,11 @@ shows why the script dropped an event."
   (let ((log (expand-file-name "hook-errors.log" dir)))
     (and (file-exists-p log) (claude-code-ide-session-registry--file-string log))))
 
-(defun claude-code-ide-tests--marked-script (directory)
-  "Write a copy of the status hook script with marks into DIRECTORY; return it.
-Temporary, to find where an event goes on CI.  The holder appends
-\"in N\" and \"out N\" to the file SEQFILE.diag, and a waiter that breaks
-a lock appends \"break PID\"."
-  (let ((file (expand-file-name "marked.sh" directory))
-        (text (claude-code-ide-session-registry--file-string
-               (claude-code-ide-session-status--script-file))))
-    (dolist (pair '(("then rm -rf \"$lock\"; fi"
-                     . "then echo \"break $holder\" >> \"$seqfile.diag\"; rm -rf \"$lock\"; fi")
-                    ("echo \"$seq\" > \"$2.tmp\" && mv -f \"$2.tmp\" \"$2\""
-                     . "echo \"in $seq\" >> \"$2.diag\"\necho \"$seq\" > \"$2.tmp\" && mv -f \"$2.tmp\" \"$2\"")
-                    ("rm -rf \"$1\"' sh"
-                     . "echo \"out $seq\" >> \"$2.diag\"\nrm -rf \"$1\"' sh")))
-      (unless (string-search (car pair) text)
-        (error "Mark point not found: %s" (car pair)))
-      (setq text (string-replace (car pair) (cdr pair) text)))
-    (with-temp-file file (insert text))
-    file))
-
-(defun claude-code-ide-tests--hook-marks (dir)
-  "Return the marks in the .diag files of DIR, on one line each."
-  (mapconcat
-   (lambda (file)
-     (format "%s: %s" (file-name-nondirectory file)
-             (string-join (split-string (claude-code-ide-session-registry--file-string file) "\n" t) ", ")))
-   (directory-files dir t "\\.diag\\'")
-   " | "))
-
-(defun claude-code-ide-tests--hook-dir-state (dir)
-  "Return the names in DIR, with the text of each counter file, for a failure message."
-  (format "%S" (mapcar (lambda (name)
-                         (if (string-match-p "\\.seq\\'" name)
-                             (cons name (claude-code-ide-session-registry--file-string
-                                         (expand-file-name name dir)))
-                           name))
-                       (directory-files dir nil "\\`[^.]\\|\\`\\.[^.]"))))
-
 (ert-deftest claude-code-ide-test-status-hook-script ()
   "The script numbers parallel events without gaps, prints nothing, exits 0."
   (claude-code-ide-tests--with-status
     (claude-code-ide-session-status--install-script)
-    (let* ((script (claude-code-ide-tests--marked-script registry-dir))
+    (let* ((script (claude-code-ide-session-status--script-file))
            (dir (expand-file-name "events" registry-dir))
            ;; The script gives up after a time limit.  Here `sleep'
            ;; returns only when the lock is free, so each writer tries
@@ -821,25 +783,49 @@ a lock appends \"break PID\"."
             (with-temp-buffer
               (list (call-process
                      "sh" nil t nil "-c"
-                     (format "D=%s; mkdir -p \"$D\"; i=0; while [ $i -lt 20 ]; do { : > \"$D/zs-$i\"; echo '{\"n\":1}' | sh %s \"$D\" n1 Stop; echo $? > \"$D/ze-$i\"; } & i=$((i+1)); done; wait"
-                             (shell-quote-argument dir) (shell-quote-argument script)))
+                     (format "i=0; while [ $i -lt 20 ]; do echo '{\"n\":1}' | sh %s %s n1 Stop & i=$((i+1)); done; wait"
+                             (shell-quote-argument script) (shell-quote-argument dir)))
                     (buffer-string))))
            (files (directory-files dir nil "\\`n1-[0-9]+-Stop\\.json\\'")))
       (should (equal output '(0 "")))
-      (ert-info ((claude-code-ide-tests--hook-marks dir) :prefix "Marks: ")
-        (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
-          (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
-                               (claude-code-ide-tests--hook-log dir))
-                         (list (number-sequence 1 20) nil)))))
+      (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
+                           (claude-code-ide-tests--hook-log dir))
+                     (list (number-sequence 1 20) nil)))
       (should (equal (claude-code-ide-session-status--read-event (expand-file-name (car files) dir))
                      '((n . 1))))
       ;; A directory that cannot be made: still no output and exit 0
       (with-temp-buffer
         (should (= 0 (call-process "sh" nil t nil "-c"
                                    (format "echo '{}' | sh %s /dev/null/x n2 Stop"
-                                           (shell-quote-argument
-                                            (claude-code-ide-session-status--script-file))))))
+                                           (shell-quote-argument script)))))
         (should (equal (buffer-string) ""))))))
+
+(ert-deftest claude-code-ide-test-status-hook-mkdir-is-no-lock ()
+  "Parallel writers number their events without gaps when mkdir claims too much.
+The mkdir of uutils (Ubuntu 25.10 and later) can report success to two
+processes that make one folder at once.  Here mkdir always reports
+success, the worst case; the file own of the lock must decide."
+  (claude-code-ide-tests--with-status
+    (claude-code-ide-session-status--install-script)
+    (let* ((script (claude-code-ide-session-status--script-file))
+           (dir (expand-file-name "events" registry-dir))
+           (bin (expand-file-name "bin" registry-dir))
+           (process-environment
+            (progn
+              (make-directory bin t)
+              (with-temp-file (expand-file-name "mkdir" bin)
+                (insert "#!/bin/sh\n" (shell-quote-argument (executable-find "mkdir")) " \"$@\"\nexit 0\n"))
+              (set-file-modes (expand-file-name "mkdir" bin) #o700)
+              (cons (concat "PATH=" bin ":" (getenv "PATH")) process-environment))))
+      (with-temp-buffer
+        (should (zerop (call-process
+                        "sh" nil t nil "-c"
+                        (format "i=0; while [ $i -lt 20 ]; do echo '{}' | sh %s %s n8 Stop & i=$((i+1)); done; wait"
+                                (shell-quote-argument script) (shell-quote-argument dir))))))
+      (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
+                                   (directory-files dir nil "\\`n8-[0-9]+-Stop\\.json\\'"))
+                           (claude-code-ide-tests--hook-log dir))
+                     (list (number-sequence 1 20) nil))))))
 
 (defconst claude-code-ide-tests--script-writers 20
   "Parallel writers that a hook script must serve without a lost event.")
@@ -866,7 +852,7 @@ lock."
     (dolist (part '("start=$(date +%s)" "now=$(date +%s)" "-gt \"$limit\" ] || [ \"$tries\" -ge \"$cap\""
                     "if [ \"$waited\" -lt 0 ]; then waited=$((limit + 1)); fi"
                     "if [ -z \"$start\" ] && [ -n \"$now\" ]; then start=$now; fi"
-                    "mkdir \"$lock.break\"" "rmdir \"$lock.break\""
+                    "claim \"$lock.break\"" "rm -rf \"$lock.break\""
                     "sh -c 'echo $$ > \"$1/pid\"" "mv -f \"$log\" \"$log.1\"" "sleep 0.05"))
       (should (string-search part script)))
     (should (>= limit (* (1- claude-code-ide-tests--script-writers)
@@ -1766,7 +1752,7 @@ gives up at its limit."
   "Waiters that race to break one dead lock each write one event, with its own number."
   (claude-code-ide-tests--with-status
     (claude-code-ide-session-status--install-script)
-    (let ((script (claude-code-ide-tests--marked-script registry-dir)))
+    (let ((script (claude-code-ide-session-status--script-file)))
       (dolist (shell '("/bin/sh" "/bin/dash"))
         (when (file-executable-p shell)
           (let* ((dir (expand-file-name (concat "race-" (file-name-nondirectory shell)) registry-dir))
@@ -1776,14 +1762,12 @@ gives up at its limit."
             (with-temp-buffer
               (should (zerop (call-process
                               shell nil t nil "-c"
-                              (format "D=%s; i=0; while [ $i -lt 5 ]; do { : > \"$D/zs-$i\"; echo '{}' | %s %s \"$D\" n7 Stop; echo $? > \"$D/ze-$i\"; } & i=$((i+1)); done; wait"
-                                      (shell-quote-argument dir) shell (shell-quote-argument script))))))
-            (ert-info ((claude-code-ide-tests--hook-marks dir) :prefix "Marks: ")
-              (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
-                (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
-                                             (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
-                                     (claude-code-ide-tests--hook-log dir))
-                               '((1 2 3 4 5) nil)))))))))))
+                              (format "i=0; while [ $i -lt 5 ]; do echo '{}' | %s %s %s n7 Stop & i=$((i+1)); done; wait"
+                                      shell (shell-quote-argument script) (shell-quote-argument dir))))))
+            (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
+                                         (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
+                                 (claude-code-ide-tests--hook-log dir))
+                           '((1 2 3 4 5) nil)))))))))
 
 (ert-deftest claude-code-ide-test-status-hook-clock-steps-back ()
   "A clock that steps back counts as the end of the wait."

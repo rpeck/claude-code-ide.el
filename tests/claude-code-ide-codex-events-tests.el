@@ -2134,7 +2134,6 @@ the entries of a good one."
 
 (declare-function claude-code-ide-tests--held-lock-run "claude-code-ide-session-status-tests")
 (declare-function claude-code-ide-tests--hook-log "claude-code-ide-session-status-tests")
-(declare-function claude-code-ide-tests--hook-dir-state "claude-code-ide-session-status-tests")
 
 (defun claude-code-ide-codex-events-tests--script-env (dir id generation)
   "Return the environment of a Codex hook for the launch ID GENERATION in DIR."
@@ -2190,14 +2189,13 @@ Real time with a generous bound: the script is a shell process."
         (with-temp-buffer
           (should (zerop (call-process
                           "/bin/sh" nil t nil "-c"
-                          (format "D=$CCI_EVENTS_DIR; i=0; while [ $i -lt 20 ]; do { : > \"$D/zs-$i\"; echo '{}' | /bin/sh %s Stop; echo $? > \"$D/ze-$i\"; } & i=$((i+1)); done; wait"
+                          (format "i=0; while [ $i -lt 20 ]; do echo '{}' | /bin/sh %s Stop & i=$((i+1)); done; wait"
                                   (shell-quote-argument script)))))
           (should (equal (buffer-string) ""))))
-      (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
-        (should (equal (list (mapcar (lambda (file) (string-to-number (nth 2 (split-string file "\\."))))
-                                     (directory-files dir nil "\\`cci-test-many\\.2\\.[0-9]+\\.Stop\\.json\\'"))
-                             (claude-code-ide-tests--hook-log dir))
-                       (list (number-sequence 1 20) nil)))))))
+      (should (equal (list (mapcar (lambda (file) (string-to-number (nth 2 (split-string file "\\."))))
+                                   (directory-files dir nil "\\`cci-test-many\\.2\\.[0-9]+\\.Stop\\.json\\'"))
+                           (claude-code-ide-tests--hook-log dir))
+                     (list (number-sequence 1 20) nil))))))
 
 (ert-deftest claude-code-ide-codex-events-test-script-limit-and-trust ()
   "The Codex hook definition carries the CLI timeout of the limit.

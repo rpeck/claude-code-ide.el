@@ -257,7 +257,10 @@ The text runs in the subshell of a hook script, which sets $dir, $tmp
 \(the temporary event file), $event, $lock, $seqfile (the counter of
 the launch), and $prefix and $suffix of the event file name.
 
-- It waits for the lock with `mkdir', a try each 50 ms.  It reads the
+- It waits for the lock, a try each 50 ms.  A try is `mkdir' of $lock
+  and then the creation of $lock/own with noclobber: two processes can
+  both see `mkdir' succeed (the mkdir of uutils), but only one creates
+  own.  It reads the
   real time with `date +%s' at each try, and gives up after more than
   `claude-code-ide-session-status-hook-time-limit' seconds, after 20
   tries per second of the limit (a backstop that needs no clock), or
@@ -269,7 +272,7 @@ the launch), and $prefix and $suffix of the event file name.
 - From `claude-code-ide-session-status--hook-break-after' seconds on
   \(earlier for a short limit), once a second, it looks at the PID of
   the holder.  When that process is gone and the waiter gets the break
-  token $lock.break (an atomic `mkdir'), it breaks the lock only if
+  token $lock.break (claimed in the same way), it breaks the lock only if
   the PID is still the same; then it removes the token.  A waiter
   without the token waits on.
 - A child `sh' holds the lock and numbers the event.  It writes its
@@ -290,7 +293,11 @@ the launch), and $prefix and $suffix of the event file name.
   tries=0
   waited=0
   checked=-1
-  until mkdir \"$lock\"; do
+  # mkdir alone is no lock: the mkdir of uutils (Ubuntu 25.10) can report
+  # success to two processes at once.  The file own decides: noclobber
+  # makes the shell itself create it with O_EXCL
+  claim() { mkdir \"$1\" && (set -C; : > \"$1/own\"); }
+  until claim \"$lock\"; do
     tries=$((tries + 1))
     now=$(date +%%s)
     case $now in ''|*[!0-9]*) now= ;; esac
@@ -304,9 +311,9 @@ the launch), and $prefix and $suffix of the event file name.
     if [ \"$waited\" -ge \"$brk\" ] && [ \"$waited\" -ne \"$checked\" ]; then
       checked=$waited
       holder=$(cat \"$lock/pid\")
-      if [ -n \"$holder\" ] && ! kill -0 \"$holder\" && mkdir \"$lock.break\"; then
+      if [ -n \"$holder\" ] && ! kill -0 \"$holder\" && claim \"$lock.break\"; then
         if [ \"$(cat \"$lock/pid\")\" = \"$holder\" ]; then rm -rf \"$lock\"; fi
-        rmdir \"$lock.break\"
+        rm -rf \"$lock.break\"
         continue
       fi
     fi
