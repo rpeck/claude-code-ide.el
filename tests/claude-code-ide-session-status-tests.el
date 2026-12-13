@@ -759,6 +759,15 @@ shows why the script dropped an event."
   (let ((log (expand-file-name "hook-errors.log" dir)))
     (and (file-exists-p log) (claude-code-ide-session-registry--file-string log))))
 
+(defun claude-code-ide-tests--hook-dir-state (dir)
+  "Return the names in DIR, with the text of each counter file, for a failure message."
+  (format "%S" (mapcar (lambda (name)
+                         (if (string-match-p "\\.seq\\'" name)
+                             (cons name (claude-code-ide-session-registry--file-string
+                                         (expand-file-name name dir)))
+                           name))
+                       (directory-files dir nil "\\`[^.]\\|\\`\\.[^.]"))))
+
 (ert-deftest claude-code-ide-test-status-hook-script ()
   "The script numbers parallel events without gaps, prints nothing, exits 0."
   (claude-code-ide-tests--with-status
@@ -788,9 +797,10 @@ shows why the script dropped an event."
                     (buffer-string))))
            (files (directory-files dir nil "\\`n1-[0-9]+-Stop\\.json\\'")))
       (should (equal output '(0 "")))
-      (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
-                           (claude-code-ide-tests--hook-log dir))
-                     (list (number-sequence 1 20) nil)))
+      (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
+        (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
+                             (claude-code-ide-tests--hook-log dir))
+                       (list (number-sequence 1 20) nil))))
       (should (equal (claude-code-ide-session-status--read-event (expand-file-name (car files) dir))
                      '((n . 1))))
       ;; A directory that cannot be made: still no output and exit 0
@@ -1737,10 +1747,11 @@ gives up at its limit."
                               shell nil t nil "-c"
                               (format "i=0; while [ $i -lt 5 ]; do echo '{}' | %s %s %s n7 Stop & i=$((i+1)); done; wait"
                                       shell (shell-quote-argument script) (shell-quote-argument dir))))))
-            (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
-                                         (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
-                                 (claude-code-ide-tests--hook-log dir))
-                           '((1 2 3 4 5) nil)))))))))
+            (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
+              (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
+                                           (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
+                                   (claude-code-ide-tests--hook-log dir))
+                             '((1 2 3 4 5) nil))))))))))
 
 (ert-deftest claude-code-ide-test-status-hook-clock-steps-back ()
   "A clock that steps back counts as the end of the wait."
