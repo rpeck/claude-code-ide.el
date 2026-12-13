@@ -260,7 +260,8 @@ the launch), and $prefix and $suffix of the event file name.
 - It waits for the lock, a try each 50 ms.  A try is `mkdir' of $lock
   and then the creation of $lock/own with noclobber: two processes can
   both see `mkdir' succeed (the mkdir of uutils), but only one creates
-  own.  It reads the
+  own.  own holds the PID of the hook script, which runs while it holds
+  the lock; see `claude-code-ide-session-status--remove-old-locks'.  It reads the
   real time with `date +%s' at each try, and gives up after more than
   `claude-code-ide-session-status-hook-time-limit' seconds, after 20
   tries per second of the limit (a backstop that needs no clock), or
@@ -295,8 +296,9 @@ the launch), and $prefix and $suffix of the event file name.
   checked=-1
   # mkdir alone is no lock: the mkdir of uutils (Ubuntu 25.10) can report
   # success to two processes at once.  The file own decides: noclobber
-  # makes the shell itself create it with O_EXCL
-  claim() { mkdir \"$1\" && (set -C; : > \"$1/own\"); }
+  # makes the shell itself create it with O_EXCL.  It names this script,
+  # which runs while it holds the lock, so Emacs keeps the lock (issue #61)
+  claim() { mkdir \"$1\" && (set -C; echo $$ > \"$1/own\"); }
   # By name, not rm -rf: an own that a late writer made stops the rmdir,
   # and that writer holds the lock
   release() { rm -f \"$1/pid\" \"$1/own\"; rmdir \"$1\"; }
@@ -455,13 +457,29 @@ The temporary file has a name that starts with a dot."
   "Delete the lock folders in DIR whose name matches REGEXP, older than AGE.
 AGE is in seconds and defaults to 3.  A hook holds its lock for
 milliseconds; an older lock was left by a hook that the CLI killed,
-and would stop the numbering of its launch."
+and would stop the numbering of its launch.  A lock whose hook or
+holder still runs stays: that hook only paused (issue #61)."
   (when (file-directory-p dir)
     (dolist (lock (directory-files dir t regexp t))
       (when-let* ((attributes (file-attributes lock)))
-        (when (> (float-time (time-subtract nil (file-attribute-modification-time attributes)))
-                 (or age 3))
+        (when (and (> (float-time (time-subtract nil (file-attribute-modification-time attributes)))
+                      (or age 3))
+                   (not (claude-code-ide-session-status--lock-process-live-p lock)))
           (ignore-errors (delete-directory lock t)))))))
+
+(defun claude-code-ide-session-status--lock-process-live-p (lock)
+  "Return non-nil when a process that LOCK names still runs.
+The file own names the hook script that claimed LOCK, and the file pid
+the child that numbers under it.  A missing or empty file names none."
+  (cl-some (lambda (name)
+             (let ((pid (string-to-number
+                         (or (ignore-errors
+                               (claude-code-ide-session-registry--file-string
+                                (expand-file-name name lock)))
+                             ""))))
+               (when-let* ((attributes (and (> pid 0) (process-attributes pid))))
+                 (not (equal (alist-get 'state attributes) "Z")))))
+           '("own" "pid")))
 
 (defun claude-code-ide-session-status--parse-json (text &optional false-object)
   "Parse the JSON TEXT into alists with symbol keys and lists.

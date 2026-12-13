@@ -251,6 +251,55 @@ Timers and file watches are not started."
       (should-not (file-exists-p lock))
       (should (eq (claude-code-ide-session-status-phase status) 'starting)))))
 
+(ert-deftest claude-code-ide-test-status-old-lock-of-live-hook-stays ()
+  "An old lock stays while the hook that claimed it, or its holder, runs.
+A live hook can pause for longer than the age limit.  Without this, a
+second hook could number at the same time (issue #61)."
+  (let ((dir (make-temp-file "cci-test-locks-" t)))
+    (unwind-protect
+        (progn
+          (dolist (spec `((".own-live.lock" "own" ,(emacs-pid))
+                          (".pid-live.lock" "pid" ,(emacs-pid))
+                          (".own-dead.lock" "own" 999999)
+                          (".empty.lock" nil nil)))
+            (let ((lock (expand-file-name (car spec) dir)))
+              (make-directory lock)
+              (when (nth 1 spec)
+                (with-temp-file (expand-file-name (nth 1 spec) lock)
+                  (insert (format "%d\n" (nth 2 spec)))))
+              (set-file-times lock (time-subtract nil 10))))
+          (claude-code-ide-session-status--remove-old-locks dir "\\`\\..+\\.lock\\'")
+          (should (equal (directory-files dir nil "\\.lock\\'") '(".own-live.lock" ".pid-live.lock"))))
+      (delete-directory dir t))))
+
+(ert-deftest claude-code-ide-test-status-hook-own-names-the-hook ()
+  "The file own of a lock names the hook script, which runs while it holds the lock."
+  (claude-code-ide-tests--with-status
+    (claude-code-ide-session-status--install-script)
+    (let* ((dir (expand-file-name "own" registry-dir))
+           (log (expand-file-name "own-log" registry-dir))
+           (own (expand-file-name ".n12.lock/own" dir))
+           (process-environment
+            (cons (claude-code-ide-tests--shim-bin
+                   registry-dir (cons "mv" (concat "cat " (shell-quote-argument own) " >> "
+                                                   (shell-quote-argument log) "\n"
+                                                   "exec /bin/mv \"$@\"\n")))
+                  process-environment))
+           (process (progn
+                      (make-directory dir t)
+                      (make-process :name "cci-test-hook" :noquery t :connection-type 'pipe :buffer nil
+                                    :command (list "/bin/sh" (claude-code-ide-session-status--script-file)
+                                                   dir "n12" "Stop"))))
+           (pid (number-to-string (process-id process))))
+      (process-send-string process "{}")
+      (process-send-eof process)
+      (should (claude-code-ide-tests--wait-until (lambda () (not (process-live-p process)))))
+      (should (directory-files dir nil "\\`n12-00000001-Stop\\.json\\'"))
+      ;; Each mv under the lock sees the PID of the script in own
+      (let ((lines (split-string (or (claude-code-ide-session-registry--file-string log) "") "\n" t)))
+        (should lines)
+        (should (equal lines (make-list (length lines) pid)))))))
+
 (ert-deftest claude-code-ide-test-status-hook-script-dead-lock-holder ()
   "The script breaks the lock of a holder that died, and numbers on."
   (claude-code-ide-tests--with-status
