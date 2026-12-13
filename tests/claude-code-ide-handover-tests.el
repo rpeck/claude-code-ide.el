@@ -5275,6 +5275,112 @@ The footer row under the composer shows the model and the folder.")
                                  "› cci-test first paragraph\n  wrapped\n\n  cci-test second paragraph\n"))
                  '(:status draft :text "cci-test first paragraph wrapped\n\ncci-test second paragraph"))))
 
+(defconst claude-code-ide-handover-tests--real-codex-177-screen
+  (let ((rule (make-string 40 ?─)))
+    (concat "\n• ready\n\n  Worked for 10s • 1:04 PM\n\n\n"
+            "› The handover is complete. Go on now\n  with the task that your state summary\n"
+            "  describes, from its next step. Do not\n  wait for another prompt.\n\n\n"
+            "• noted\n\n  Worked for 1s • 1:04 PM\n \n"
+            rule "\n%s" rule "\n"
+            "  GPT-6.1 Terra low · ~/Source/worktree…\n"
+            "  ← for agents                 ⚠ 5 · f2\n"))
+  "The layout of a captured idle Codex 0.177.4 screen, with %s for the composer.
+The composer is between two rules, and the footer has two rows.")
+
+(defconst claude-code-ide-handover-tests--real-codex-177-wide-screen
+  (let ((rule (make-string 100 ?─)))
+    (concat "\n\n› The handover is complete. Go on now with the task that your state"
+            " summary describes, from its\n  next step. Do not wait for another prompt.\n\n\n"
+            "• noted\n\n  Worked for 1s • 1:45 PM\n \n"
+            rule "\n› cci-test-D2 vterm note: reply with the word noted only\n" rule "\n"
+            "  GPT-6.1 Terra low · ~/Source/worktrees/claude-code-ide/refactor/"
+            "shared-terminal-readers/tmp/live/…\n"
+            (make-string 74 ?\s) "⚠ 5 warnings · f2 to view\n"))
+  "A captured Codex 0.177.4 screen with a draft, 100 columns wide.
+Its hint row differs from the one of a narrow screen.")
+
+(defconst claude-code-ide-handover-tests--multi-word-screens
+  '(("  cci-test earlier output\n›\n  Keep latency low · avoid retries\n"
+     "Keep latency low · avoid retries")
+    ("  cci-test earlier output\n›\n  GPT-6.1 Terra low · ~/x\n" "GPT-6.1 Terra low · ~/x")
+    ("› Fix the parser bug\n  Priority is high · do it first\n"
+     "Fix the parser bug" "Priority is high · do it first")
+    ("› cci-test one\n\n  Set the effort to high · then rerun\n"
+     "cci-test one" "Set the effort to high · then rerun"))
+  "Codex screens whose last row is a draft row of the 0.177 footer form.
+Each is (SCREEN ROW...), with the rows of the draft.  No rule is above
+that last row, so it is the user's text.")
+
+(ert-deftest claude-code-ide-test-handover-read-draft-codex-177-layout ()
+  "The reader finds the composer of Codex 0.177 between its rules, above its footer."
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                 "› Ask Codex to do anything\n"))
+                 '(:status none)))
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                 "› cci-test draft text\n"))
+                 '(:status draft :text "cci-test draft text")))
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                 "› cci-test draft text\n  cci-test wrapped row\n"))
+                 '(:status draft :text "cci-test draft text cci-test wrapped row")))
+  ;; The hint row under the footer depends on the width: any rows under
+  ;; the rule are the footer
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex claude-code-ide-handover-tests--real-codex-177-wide-screen)
+                 '(:status draft :text "cci-test-D2 vterm note: reply with the word noted only")))
+  ;; Draft rows that look like the footer rows stay in the draft
+  (dolist (rows '(("← for agents                 ⚠ 5 · f2")
+                  ("GPT-6.1 Terra low · ~/Source/worktree…" "← for agents")))
+    (let ((result (claude-code-ide-handover--read-draft
+                   'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                  (concat "› cci-test draft text\n"
+                                          (mapconcat (lambda (row) (concat "  " row "\n")) rows ""))))))
+      (should (eq (plist-get result :status) 'draft))
+      (should (claude-code-ide-handover-tests--keeps-rows-p
+               result (cons "cci-test draft text" rows)))))
+  ;; The multi-word footer form counts only under a rule: as the last
+  ;; row without one, it is the user's text
+  (dolist (case claude-code-ide-handover-tests--multi-word-screens)
+    (let ((result (claude-code-ide-handover--read-draft 'codex (car case))))
+      (should (equal (list (car case) (plist-get result :status)) (list (car case) 'unsure)))
+      (should (claude-code-ide-handover-tests--keeps-rows-p result (cdr case))))))
+
+(ert-deftest claude-code-ide-test-handover-read-draft-codex-177-guard ()
+  "The guard reads the 0.177 footer on its own: under a rule, a footer row.
+It still turns a reader result that drops a draft row into unsure."
+  (let ((screen (format claude-code-ide-handover-tests--real-codex-177-screen
+                        "› cci-test first\n  cci-test second\n")))
+    (dolist (bug '((:status none) (:status draft :text "cci-test first")))
+      (cl-letf (((symbol-function 'claude-code-ide-handover--read-codex-draft) (lambda (_lines) bug)))
+        (let ((result (claude-code-ide-handover--read-draft 'codex screen)))
+          (should (equal (list bug (plist-get result :status)) (list bug 'unsure)))
+          (should (claude-code-ide-handover-tests--keeps-rows-p
+                   result '("cci-test first" "cci-test second")))
+          (should (string-match-p "(the footer of Codex:)\n─+\nGPT-6.1 Terra low"
+                                  (plist-get result :raw)))))))
+  ;; Without a rule right above it, a last row of the multi-word form is
+  ;; text that the guard keeps; so is every row under a rule without a
+  ;; footer row right under it
+  (cl-letf (((symbol-function 'claude-code-ide-handover--read-codex-draft)
+             (lambda (_lines) '(:status none))))
+    (let ((result (claude-code-ide-handover--read-draft
+                   'codex claude-code-ide-handover-tests--real-codex-177-wide-screen)))
+      (should (eq (plist-get result :status) 'unsure))
+      (should (claude-code-ide-handover-tests--keeps-rows-p
+               result '("cci-test-D2 vterm note: reply with the word noted only"))))
+    (dolist (case (cons (list (concat "› cci-test one\n" (make-string 40 ?─)
+                                      "\n  cci-test two\n  Keep latency low · avoid retries\n")
+                              "cci-test one" "cci-test two" "Keep latency low · avoid retries")
+                        claude-code-ide-handover-tests--multi-word-screens))
+      (should (equal (cdr (claude-code-ide-handover--codex-region
+                           (claude-code-ide-handover--screen-lines (car case))))
+                     0))
+      (let ((result (claude-code-ide-handover--read-draft 'codex (car case))))
+        (should (equal (list (car case) (plist-get result :status)) (list (car case) 'unsure)))
+        (should (claude-code-ide-handover-tests--keeps-rows-p result (cdr case)))))))
+
 (ert-deftest claude-code-ide-test-handover-read-draft-codex-no-footer ()
   "A Codex row counts as the footer only when it has the form of a footer.
 Without that evidence the read is unsure, and the whole region, its
@@ -5400,6 +5506,13 @@ the result is a draft, or unsure with :raw, and it keeps every such row."
                                "› cci-test first\n\n  cci-test second\n")
                 "cci-test first" "cci-test second")
           cases)
+    (push (list 'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                               "› cci-test first\n\n  cci-test second\n")
+                "cci-test first" "cci-test second")
+          cases)
+    ;; Draft rows of the multi-word footer form of 0.177, without a rule
+    (dolist (case claude-code-ide-handover-tests--multi-word-screens)
+      (push (cons 'codex case) cases))
     ;; The screens of the gate reviews
     (dolist (case '(("›\n\n  cci-test keep this draft\n" "cci-test keep this draft")
                     ("› cci-test first\n\n  cci-test second\n\n  cci-test third\n"
@@ -5440,7 +5553,7 @@ the result is a draft, or unsure with :raw, and it keeps every such row."
                    nil))))
 
 (ert-deftest claude-code-ide-test-handover-read-draft-guard-own-footer ()
-  "The guard has its own footer rule: at most the last row, and only the model form.
+  "In the 0.164 layout, the guard's footer is at most the last row, of the model form.
 A hint row next to the footer is text that the guard keeps, also when
 the reader counts it as a part of the footer."
   (dolist (composer '("›" "› cci-test text"))
