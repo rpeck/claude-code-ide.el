@@ -759,21 +759,37 @@ shows why the script dropped an event."
   (let ((log (expand-file-name "hook-errors.log" dir)))
     (and (file-exists-p log) (claude-code-ide-session-registry--file-string log))))
 
-(defun claude-code-ide-tests--hook-traces (dir)
-  "Return the seq lines of each trace in DIR, and each trace that publishes no event.
-Temporary, to find where an event goes on CI."
+(defun claude-code-ide-tests--marked-script (directory)
+  "Write a copy of the status hook script with marks into DIRECTORY; return it.
+Temporary, to find where an event goes on CI.  Each writer appends to
+diag-PID in its events folder: start, sub, the failures of mktemp and
+cat, the exit status of the holder, and the exit status of the subshell."
+  (let ((file (expand-file-name "marked.sh" directory))
+        (text (claude-code-ide-session-registry--file-string
+               (claude-code-ide-session-status--script-file))))
+    (dolist (pair '(("exec 2>/dev/null >/dev/null\n(\n"
+                     . "exec 2>/dev/null >/dev/null\necho start > \"$1/diag-$\"\n(\n  echo sub >> \"$1/diag-$\"\n")
+                    ("tmp=$(mktemp \"$dir/.$nonce.in.XXXXXX\") || exit 0"
+                     . "tmp=$(mktemp \"$dir/.$nonce.in.XXXXXX\") || { echo \"mktemp $?\" >> \"$dir/diag-$\"; exit 0; }")
+                    ("cat > \"$tmp\" || { rm -f \"$tmp\"; exit 0; }"
+                     . "cat > \"$tmp\" || { echo \"cat $?\" >> \"$dir/diag-$\"; rm -f \"$tmp\"; exit 0; }")
+                    ("\n  rm -f \"$tmp\"\n)\n"
+                     . "\n  echo \"child $?\" >> \"$dir/diag-$\"\n  rm -f \"$tmp\"\n)\necho \"after $?\" >> \"$1/diag-$\"\n")))
+      (unless (string-search (car pair) text)
+        (error "Mark point not found: %s" (car pair)))
+      (setq text (string-replace (car pair) (cdr pair) text)))
+    (with-temp-file file (insert text))
+    file))
+
+(defun claude-code-ide-tests--hook-marks (dir)
+  "Return the marks of each writer in DIR that did not end normally."
   (mapconcat
    (lambda (file)
-     (let ((text (claude-code-ide-session-registry--file-string file)))
-       (if (string-match-p "mv [^\n]*-[0-9]\\{8\\}-Stop\\.json" text)
-           (format "%s: %s" (file-name-nondirectory file)
-                   (mapconcat #'identity
-                              (seq-filter (lambda (line) (string-match-p "seq=" line))
-                                          (split-string text "\n"))
-                              " | "))
-         (format "%s (NO EVENT):\n%s" (file-name-nondirectory file) text))))
-   (directory-files dir t "\\`trace-")
-   "\n"))
+     (let ((marks (string-join (split-string (claude-code-ide-session-registry--file-string file)) " ")))
+       (unless (equal marks "start sub child 0 after 0")
+         (format "%s: %s" (file-name-nondirectory file) marks))))
+   (directory-files dir t "\\`diag-")
+   " | "))
 
 (defun claude-code-ide-tests--hook-dir-state (dir)
   "Return the names in DIR, with the text of each counter file, for a failure message."
@@ -788,16 +804,7 @@ Temporary, to find where an event goes on CI."
   "The script numbers parallel events without gaps, prints nothing, exits 0."
   (claude-code-ide-tests--with-status
     (claude-code-ide-session-status--install-script)
-    (let* ((script (let ((traced (expand-file-name "traced.sh" registry-dir)))
-                     ;; Temporary: each writer writes a shell trace
-                     (with-temp-file traced
-                       (insert (replace-regexp-in-string
-                                "^exec 2>/dev/null >/dev/null$"
-                                "exec 2>>\"$1/trace-$\" >/dev/null; set -x"
-                                (claude-code-ide-session-registry--file-string
-                                 (claude-code-ide-session-status--script-file))
-                                t t)))
-                     traced))
+    (let* ((script (claude-code-ide-tests--marked-script registry-dir))
            (dir (expand-file-name "events" registry-dir))
            ;; The script gives up after a time limit.  Here `sleep'
            ;; returns only when the lock is free, so each writer tries
@@ -822,7 +829,7 @@ Temporary, to find where an event goes on CI."
                     (buffer-string))))
            (files (directory-files dir nil "\\`n1-[0-9]+-Stop\\.json\\'")))
       (should (equal output '(0 "")))
-      (ert-info ((claude-code-ide-tests--hook-traces dir) :prefix "Traces: ")
+      (ert-info ((claude-code-ide-tests--hook-marks dir) :prefix "Marks: ")
         (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
           (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11))) files)
                                (claude-code-ide-tests--hook-log dir))
@@ -1762,7 +1769,7 @@ gives up at its limit."
   "Waiters that race to break one dead lock each write one event, with its own number."
   (claude-code-ide-tests--with-status
     (claude-code-ide-session-status--install-script)
-    (let ((script (claude-code-ide-session-status--script-file)))
+    (let ((script (claude-code-ide-tests--marked-script registry-dir)))
       (dolist (shell '("/bin/sh" "/bin/dash"))
         (when (file-executable-p shell)
           (let* ((dir (expand-file-name (concat "race-" (file-name-nondirectory shell)) registry-dir))
@@ -1774,11 +1781,12 @@ gives up at its limit."
                               shell nil t nil "-c"
                               (format "D=%s; i=0; while [ $i -lt 5 ]; do { : > \"$D/zs-$i\"; echo '{}' | %s %s \"$D\" n7 Stop; echo $? > \"$D/ze-$i\"; } & i=$((i+1)); done; wait"
                                       (shell-quote-argument dir) shell (shell-quote-argument script))))))
-            (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
-              (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
-                                           (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
-                                   (claude-code-ide-tests--hook-log dir))
-                             '((1 2 3 4 5) nil))))))))))
+            (ert-info ((claude-code-ide-tests--hook-marks dir) :prefix "Marks: ")
+              (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
+                (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
+                                             (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))
+                                     (claude-code-ide-tests--hook-log dir))
+                               '((1 2 3 4 5) nil)))))))))))
 
 (ert-deftest claude-code-ide-test-status-hook-clock-steps-back ()
   "A clock that steps back counts as the end of the wait."
