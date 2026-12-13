@@ -668,7 +668,7 @@ A window shows the terminal, so a read without a dialog ends the wait."
                    (should (bufferp buffer))
                    (cl-incf reads)
                    screen))
-                ((symbol-function 'claude-code-ide-codex-screen-whole-p) (lambda (_buffer) t)))
+                ((symbol-function 'claude-code-ide-screen-whole-p) (lambda (_buffer) t)))
         (unwind-protect
             (let* ((instance (claude-code-ide-codex-events-tests--instance "cci-test-dialog" 1))
                    (launch (claude-code-ide-codex-events--track instance))
@@ -734,7 +734,7 @@ is a guess by time."
   (claude-code-ide-codex-events-tests--with-codex
     (let ((claude-code-ide-codex-events-approval-end rule))
       (cl-letf (((symbol-function 'claude-code-ide-codex-screen-dialog) (lambda (_buffer) nil))
-                ((symbol-function 'claude-code-ide-codex-screen-whole-p)
+                ((symbol-function 'claude-code-ide-screen-whole-p)
                  (lambda (_buffer) (and window t))))
         (unwind-protect
             (let* ((instance (claude-code-ide-codex-events-tests--instance "cci-test-end" 1))
@@ -767,9 +767,9 @@ is a guess by time."
   "A window, but a screen of an unsure size (two windows of other heights): the wait stays."
   (claude-code-ide-codex-events-tests--with-codex
     (cl-letf (((symbol-function 'claude-code-ide-codex-screen-dialog) (lambda (_buffer) nil))
-              ((symbol-function 'claude-code-ide-codex-screen-window)
+              ((symbol-function 'claude-code-ide-screen-window)
                (lambda (_buffer) (selected-window)))
-              ((symbol-function 'claude-code-ide-codex-screen-whole-p) (lambda (_buffer) nil)))
+              ((symbol-function 'claude-code-ide-screen-whole-p) (lambda (_buffer) nil)))
       (unwind-protect
           (let* ((instance (claude-code-ide-codex-events-tests--instance "cci-test-unsure" 1))
                  (launch (claude-code-ide-codex-events--track instance))
@@ -822,7 +822,7 @@ is a guess by time."
           (with-current-buffer (claude-code-ide-instance-buffer instance)
             (insert "\n  Field 1/1\n  › 1. Allow  Run the tool and\n"
                     "  option 1/2 | enter to submit | esc\n\n"))
-          (should-not (claude-code-ide-codex-screen-window (claude-code-ide-instance-buffer instance)))
+          (should-not (claude-code-ide-screen-window (claude-code-ide-instance-buffer instance)))
           (claude-code-ide-codex-events-tests--feed
            "cci-test-tail" 1
            '(("SessionStart" "{}") ("UserPromptSubmit" "{}")
@@ -1830,7 +1830,7 @@ other events with an unknown conversation ID still drop."
 A window shows the terminal, so a read without a dialog ends the wait."
   (claude-code-ide-codex-events-tests--with-codex
     (cl-letf (((symbol-function 'claude-code-ide-codex-screen-dialog) (lambda (_buffer) nil))
-              ((symbol-function 'claude-code-ide-codex-screen-whole-p) (lambda (_buffer) t)))
+              ((symbol-function 'claude-code-ide-screen-whole-p) (lambda (_buffer) t)))
       (unwind-protect
           (let* ((instance (claude-code-ide-codex-events-tests--instance "cci-test-ans" 1))
                  (launch (claude-code-ide-codex-events--track instance)))
@@ -3302,7 +3302,7 @@ It uses `idle' of `claude-code-ide-codex-events-tests--with-load-check'."
 (ert-deftest claude-code-ide-codex-events-test-load-check-display-frames ()
   "A frame of a display counts; the initial frame of a daemon or batch Emacs does not."
   (should-not (claude-code-ide-codex-events--display-frame-exists-p))
-  (cl-letf (((symbol-function 'claude-code-ide-codex--display-frame-p) #'always))
+  (cl-letf (((symbol-function 'claude-code-ide-screen--display-frame-p) #'always))
     (should (claude-code-ide-codex-events--display-frame-exists-p))))
 
 (ert-deftest claude-code-ide-codex-events-test-load-check-scheduled-at-load ()

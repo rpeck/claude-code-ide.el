@@ -950,11 +950,11 @@ a call that the test did not ask for.  Return non-nil."
 
 (defun claude-code-ide-live-tests--approval-on-screen-p (buffer)
   "Return non-nil when the terminal BUFFER shows an approval dialog now.
-Only the screen counts (`claude-code-ide-codex--screen-text': the last
+Only the screen counts (`claude-code-ide-screen-text': the last
 lines of the buffer), not the scrollback: an old dialog there would
 make the test type its answer into the composer."
   (string-match-p "Do you want to proceed\\|Allow the"
-                  (claude-code-ide-codex--screen-text buffer)))
+                  (claude-code-ide-screen-text buffer)))
 
 (defun claude-code-ide-live-tests--approve-while (instance-id predicate seconds &optional after)
   "Wait until PREDICATE is non-nil, and approve the read tools of INSTANCE-ID.
@@ -1533,7 +1533,7 @@ The choice is `claude-code-ide-live-tests--show-terminals'."
   "Return the screen text of INSTANCE-ID, with runs of blanks as one space."
   (string-trim
    (replace-regexp-in-string
-    "[ \t]+" " " (claude-code-ide-codex--screen-text (claude-code-ide-live-tests--buffer instance-id)))))
+    "[ \t]+" " " (claude-code-ide-screen-text (claude-code-ide-live-tests--buffer instance-id)))))
 
 (defun claude-code-ide-live-tests--dialog-prompt (marker)
   "Return the prompt with MARKER that a dialog test submits."
@@ -1964,7 +1964,7 @@ projects, and the Codex sessions folder.  A link counts by its target."
 
 (ert-deftest claude-code-ide-live-tests-test-approval-on-screen ()
   "Only an approval dialog on the current screen counts, not one in the scrollback."
-  (let ((claude-code-ide-codex--screen-lines 10))
+  (let ((claude-code-ide-screen--fallback-lines 10))
     (with-temp-buffer
       (insert " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n")
       (dotimes (i 30) (insert (format "output line %d\n" i)))

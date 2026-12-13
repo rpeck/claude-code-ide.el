@@ -63,6 +63,7 @@
 (require 'claude-code-ide-session-registry)
 (require 'claude-code-ide-session-status)
 (require 'claude-code-ide-transcript)
+(require 'claude-code-ide-screen)
 
 ;;; Customization
 
@@ -113,7 +114,7 @@ session.  No event shows that the user allowed the tool, so a screen
 read that finds no dialog can end the wait too:
 
 - `window' (the default): only when the read sees the whole screen
-  (`claude-code-ide-codex-screen-whole-p'): a window of a display shows
+  (`claude-code-ide-screen-whole-p'): a window of a display shows
   the terminal, and the size of the screen is sure.  An eat buffer
   without a window keeps only the last lines of a dialog, and the read
   can miss the dialog.  Two windows of other heights, without a size
@@ -1521,15 +1522,12 @@ because Codex draws the dialog after the event."
   "Return non-nil when a read of BUFFER without a dialog ends an approval.
 See `claude-code-ide-codex-events-approval-end'.  For `window', the
 read must see the whole screen: a window of a display shows BUFFER,
-and the size of the screen is sure.  The check
-`claude-code-ide-codex-screen-whole-p' belongs to the Codex launch;
-without it, no read sees the whole screen."
+and the size of the screen is sure
+\(`claude-code-ide-screen-whole-p')."
   (pcase claude-code-ide-codex-events-approval-end
     ('screen t)
     ('event nil)
-    (_ (and (fboundp 'claude-code-ide-codex-screen-whole-p)
-            (funcall 'claude-code-ide-codex-screen-whole-p buffer)
-            t))))
+    (_ (and (claude-code-ide-screen-whole-p buffer) t))))
 
 (defun claude-code-ide-codex-events--read-screen (launch instance now)
   "Read the terminal of INSTANCE for a dialog and note it in LAUNCH at NOW.
@@ -2314,12 +2312,8 @@ is no CLI."
 (defun claude-code-ide-codex-events--display-frame-exists-p ()
   "Return non-nil when a frame on a display exists.
 The initial frame of a daemon is on the terminal \"initial_terminal\"
-and does not count; see `claude-code-ide-codex--display-frame-p' of
-the Codex launch."
-  (and (fboundp 'claude-code-ide-codex--display-frame-p)
-       (cl-some (lambda (frame) (funcall 'claude-code-ide-codex--display-frame-p frame))
-                (frame-list))
-       t))
+and does not count; see `claude-code-ide-screen--display-frame-p'."
+  (and (cl-some #'claude-code-ide-screen--display-frame-p (frame-list)) t))
 
 (defun claude-code-ide-codex-events--in-startup-p ()
   "Return non-nil while the start of Emacs runs.
