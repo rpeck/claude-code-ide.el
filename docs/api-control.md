@@ -157,13 +157,13 @@ The state comes from `claude-code-ide-instance-state`.
 |---|---|---|---|
 | `idle` | Send at once. | Send at once. | Send at once. |
 | `working` | Queue. Send after the next `turn-end`. | Queue. | Reject. |
-| `waiting-for-user` (all reasons) | Queue. Never send into a dialog. | Queue. | Reject. |
+| `waiting-for-user` (all reasons) | Queue. Never send into a dialog. One exception: a guessed question and a mailbox record (below). | Queue. | Reject. |
 | `waiting-for-task` | Queue. | Queue. | Reject. |
 | `disconnected` | Queue until the instance runs again. | Queue. | Reject. |
 | `failed` | Reject. | Queue. | Reject. |
 | Stopped (registry: closed or archived) | Reject. | Queue. | Reject. |
 
-- **Only `idle` sends.** Every other state queues, because a provider does not yet report each of its dialogs reliably (plan §10).
+- **Only `idle` sends**, with the one exception of a guessed question (below). Every other state queues, because a provider does not yet report each of its dialogs reliably (plan §10).
 - **An instance that does not run** in this Emacs:
   - When the session registry marks it closed or archived, it is stopped.
   - When the registry marks it `failed`, it is `failed`, with the reason `exit-code` (the CLI exited with an error code) or `error`. The state plist has the failure text as `:detail`. Like every `failed` state, it rejects a prompt unless QUEUE is t.
@@ -171,6 +171,7 @@ The state comes from `claude-code-ide-instance-state`.
   - When the registry has it open (as after a crash of Emacs), or this Emacs launched it before, it is `disconnected`.
   - Else it is unknown.
 - **A guessed idle state** (`:guess t`) sends only when the provider is in `claude-code-ide-control-guess-safe-providers` (default: `codex`). Such a provider never types into the terminal: Codex delivers a `codex queue` text only when the conversation is idle. The inbox file records the guess in `sent_guess`.
+- **A guessed question** (`waiting-for-user/question` with `:guess t`: a reply that ends with a question) sends a mailbox record (key prefix `claude-code-ide-control-mailbox-key-prefix`) when the provider is in `claude-code-ide-control-guess-safe-providers`. The mailbox frame says that the text comes from an agent. Every other record waits for an event: without a frame, the agent could read it as the answer of the user. The order of the inbox does not change: a mailbox record after a waiting record waits too. `claude-code-ide-control--framed-question-p` owns the rule.
 - **Other providers queue on a guessed idle state** (reason `guessed-idle`; with QUEUE nil, reject), because the state can be a dialog that no event reports. Claude Code types the prompt, and its Return can answer that dialog. The prompt goes out when the state is idle and not a guess.
 
 ### Duplicates
@@ -270,7 +271,7 @@ Each operation is also an MCP tool with `:scope coordinator`. Only a request wit
 | `claude-code-ide-control-inspect-instance` | `instance_id` |
 | `claude-code-ide-control-launch` | `directory`, `provider`, `name`, `prompt`, `role` (all but `directory` optional) |
 | `claude-code-ide-control-resume` | `instance_id`, `prompt` (optional) |
-| `claude-code-ide-control-submit-prompt` | `instance_id`, `text`, `request_id` (optional), `queue` (optional: `auto`, `always`, or `never`), `generation` (optional) |
+| `claude-code-ide-control-submit-prompt` | `instance_id`, `text`, `request_id` (optional), `queue` (optional: `auto`, `always`, or `never`), `generation` (optional). The tool submits with `:defer t`, so it does not send inside the MCP request: an idle instance gives `queued` with the reason `deferred`, and a timer sends. With `queue` `never` it does not defer, so `never` still sends at once or rejects. |
 | `claude-code-ide-control-request-status` | `instance_id`, `request_id` |
 | `claude-code-ide-control-stop` | `instance_id`, `generation` (optional) |
 

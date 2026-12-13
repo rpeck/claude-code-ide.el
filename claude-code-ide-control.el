@@ -795,7 +795,8 @@ closed.  QUEUE is `auto' (the rules of each state), `always' or
 `queue' or `reject'.  Only an idle instance takes a prompt at once.
 Every other state queues, because a provider does not yet report each
 of its dialogs.  A failed or stopped instance rejects, unless QUEUE is
-`always'."
+`always'.  The inbox adds one exception for mailbox records; see
+`claude-code-ide-control--decision'."
   (let ((name (if (eq state 'stopped) 'stopped (plist-get state :state)))
         (reason (if (eq state 'stopped)
                     'stopped
@@ -806,22 +807,58 @@ of its dialogs.  A failed or stopped instance rejects, unless QUEUE is
      ((and (memq name '(failed stopped)) (not (eq queue 'always))) (cons 'reject reason))
      (t (cons 'queue reason)))))
 
+(defconst claude-code-ide-control-mailbox-key-prefix "mailbox:"
+  "The start of the key of each mailbox record.
+Such a record has the mailbox frame, which says that the text comes
+from another agent session, not from the user.")
+
 (defvar claude-code-ide-control-guess-safe-providers '(codex)
   "Providers whose submit-prompt never types into the terminal.
 An idle state that is a guess (:guess t) can be a dialog that no event
 reports.  Typed text and Return could answer that dialog, so the inbox
 sends to a guessed idle instance only when its provider is in this
 list.  The `codex' provider uses `codex queue', which Codex delivers
-only when the conversation is idle.  Claude Code types the prompt.")
+only when the conversation is idle.  Claude Code types the prompt.
+The list also lets a mailbox record go to a guessed question; see
+`claude-code-ide-control--framed-question-p'.")
+
+(defun claude-code-ide-control--guess-safe-p (instance)
+  "Return non-nil when the provider of INSTANCE never types into the terminal.
+See `claude-code-ide-control-guess-safe-providers'."
+  (and instance
+       (memq (claude-code-ide-instance-provider instance)
+             claude-code-ide-control-guess-safe-providers)
+       t))
 
 (defun claude-code-ide-control--guess-blocks-p (instance state)
   "Return non-nil when the guessed idle STATE of INSTANCE must not get a prompt.
 See `claude-code-ide-control-guess-safe-providers'."
   (and (eq (plist-get state :state) 'idle)
        (plist-get state :guess)
-       (not (and instance
-                 (memq (claude-code-ide-instance-provider instance)
-                       claude-code-ide-control-guess-safe-providers)))))
+       (not (claude-code-ide-control--guess-safe-p instance))))
+
+(defun claude-code-ide-control--framed-question-p (instance state key)
+  "Return non-nil when the record with KEY may go to INSTANCE in STATE.
+That is when STATE is a guessed question (a reply that ends with a
+question, which no event reports), the provider of INSTANCE is guess-safe
+(`claude-code-ide-control--guess-safe-p'), and KEY is a mailbox key.
+Its frame says that the text comes from an agent; a prompt without a
+frame could read as the answer of the user."
+  (and (eq (plist-get state :state) 'waiting-for-user)
+       (eq (plist-get state :reason) 'question)
+       (plist-get state :guess)
+       (stringp key)
+       (string-prefix-p claude-code-ide-control-mailbox-key-prefix key)
+       (claude-code-ide-control--guess-safe-p instance)))
+
+(defun claude-code-ide-control--decision (instance state queue key)
+  "Return (ACTION . REASON) for the record with KEY for INSTANCE in STATE.
+It is that of `claude-code-ide-control-decide' with QUEUE, except that a
+mailbox record goes to a guessed question
+(`claude-code-ide-control--framed-question-p')."
+  (if (claude-code-ide-control--framed-question-p instance state key)
+      (cons 'deliver nil)
+    (claude-code-ide-control-decide state queue)))
 
 (defun claude-code-ide-control--failed-state (entry)
   "Return the `failed' state of the failed registry ENTRY.
@@ -1026,10 +1063,10 @@ new one.  Without a chain, or without the registry, it is INSTANCE-ID."
 QUEUE is `auto', `always' or `never', STATE the state for the rules,
 PENDING the pending records of INSTANCE-ID, KEY the key of the record,
 and DEFER non-nil sends from a timer what the rules send at once."
-  (let* ((decision (claude-code-ide-control-decide state queue))
+  (let* ((instance (claude-code-ide-instance-by-id instance-id))
+         (decision (claude-code-ide-control--decision instance state queue key))
          (action (car decision))
-         (reason (cdr decision))
-         (instance (claude-code-ide-instance-by-id instance-id)))
+         (reason (cdr decision)))
     (cond
      ((not (claude-code-ide-control--provider-can-submit-p instance))
       (setq action 'reject reason 'no-submit))
@@ -1193,7 +1230,9 @@ ID of the prompt that was sent, or nil."
      ;; A sent prompt is still within its time: it blocks the queue
      ((cl-some #'claude-code-ide-control--record-sent-at pending) nil)
      ((claude-code-ide-control--backing-off-p next) nil)
-     ((and (eq (car (claude-code-ide-control-decide state 'never)) 'deliver)
+     ((and (eq (car (claude-code-ide-control--decision
+                     instance state 'never (claude-code-ide-control--record-key next)))
+               'deliver)
            (not (claude-code-ide-control--guess-blocks-p instance state))
            (claude-code-ide-control--send next (plist-get state :guess)))
       (claude-code-ide-control--record-request-id next)))))
@@ -1496,7 +1535,10 @@ when given, is the launch generation that the caller saw."
       instance-id text
       :request-id (unless (claude-code-ide-control-blank-p request-id) request-id)
       :queue mode
-      :generation (claude-code-ide-control--generation-arg generation)))))
+      :generation (claude-code-ide-control--generation-arg generation)
+      ;; Do not send inside the MCP request: the terminal send runs `sit-for'.
+      ;; never must send now or reject, so a deferred record cannot keep it.
+      :defer (not (eq mode 'never))))))
 
 (defun claude-code-ide-control--mcp-request-status (instance-id request-id)
   "MCP tool: return the result of REQUEST-ID in the inbox of INSTANCE-ID."
@@ -1555,7 +1597,7 @@ Each has :scope coordinator."
                                :description "First message after the resume.")))
      (list :name "claude-code-ide-control-submit-prompt"
            :function #'claude-code-ide-control--mcp-submit
-           :description "Submit a prompt to an instance through its inbox. Returns the destination, the request ID and the result: delivered, queued or rejected, with a reason. A request ID that was used before returns the first result and sends nothing."
+           :description "Submit a prompt to an instance through its inbox. Returns the destination, the request ID and the result: delivered, queued or rejected, with a reason. A prompt for an idle instance is queued with the reason deferred, and Emacs sends it a moment later. A request ID that was used before returns the first result and sends nothing."
            :args (list id
                        '(:name "text" :type string :description "The prompt text.")
                        '(:name "request_id" :type string :optional t

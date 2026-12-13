@@ -40,7 +40,8 @@ The mode registers both tools with `claude-code-ide-make-tool`, without `:scope`
 | `to` | string | The instance ID of the receiver, from `claude-code-ide-list-peers`. |
 | `summary` | string | One line, at most 200 characters after the cleaner. |
 | `text` | string | The message, at most 16,000 characters after the cleaner. |
-| `request_id` | string, optional | An ID that the sender chooses, valid for `claude-code-ide-control-valid-id-p`. A second call with the same ID sends nothing and returns the current result. |
+| `request_id` | string, optional | An ID that the sender chooses, valid for `claude-code-ide-control-valid-id-p`. A second call with the same ID sends nothing and returns the current result. It becomes the message ID. |
+| `in_reply_to` | string, optional | The message ID of the message that this one answers. The frame shows it. The mailbox records nothing more: the reply itself is the acknowledgement that the sender sees ([messaging.md](messaging.md), C3a). |
 
 The result is the result of `claude-code-ide-control-submit`, as JSON (`claude-code-ide-control-json`):
 
@@ -51,6 +52,7 @@ The result is the result of `claude-code-ide-control-submit`, as JSON (`claude-c
 | `result` | `queued`, `delivered`, `unacknowledged`, or `rejected`. |
 | `reason` | Why, or null. A new message to an idle receiver with nothing pending gets `queued` with the reason `deferred`. Else the reason is that of the state rules, for example `working`, `stopped`, `held`, `guessed-idle`, or `earlier-prompts-pending`. |
 | `duplicate` | true for a retry with a known request ID. |
+| `message_id` | The `request_id` of the caller, or the ID that the mailbox made. The frame shows it, and a reply gives it as `in_reply_to`. A refusal or another `rejected` result does not have it. |
 | `retry_after` | Seconds, only for the reasons `receiver-busy` and `rate-limited`. |
 
 Refusals of the mailbox use the same keys, with `result` `rejected`. No inbox file is made for them.
@@ -61,6 +63,7 @@ Refusals of the mailbox use the same keys, with `result` `rejected`. No inbox fi
 | `no-caller` | The request has no instance ID: a session without a secret, or a coordinator request to `/mcp`. |
 | `invalid-instance-id` | `to` is not a valid ID (`claude-code-ide-control-valid-id-p`). |
 | `invalid-request-id` | `request_id` is not a valid ID. The same function checks it. |
+| `invalid-in-reply-to` | `in_reply_to` is given and is not a valid ID. The same function checks it. |
 | `self` | `to`, after the chain, is in the chain of the caller, or the caller is in the chain of `to`. This holds also during a handover, before its commit moves the chain. |
 | `archived` | The registry entry of the receiver is archived. The control inbox counts an archived instance as stopped, so the mailbox checks this first. |
 | `other-emacs` | The receiver does not run in this Emacs, and another Emacs that runs owns its registry entry. |
@@ -78,7 +81,8 @@ Refusals of the mailbox use the same keys, with `result` `rejected`. No inbox fi
 - No arguments.
 - The result is `(:status ok :instances LIST)`, as for `claude-code-ide-control-list-instances`. With the mode off, it is `(:status error :reason mode-off)`.
 - The instances are those of `claude-code-ide-control-list-instances` (the instances that run in this Emacs, with `claude-code-ide-control--describe`), less the caller, less the instances that `claude-code-ide-mailbox-receivers` excludes (by role, or by an ID of their chain).
-- Each element has `instance_id`, `display_name`, `provider`, `role`, `state`, `state_reason`, and `queued`.
+- Each element has `instance_id`, `display_name`, `provider`, `role`, `state`, `state_reason`, `queued`, `native_id`, `native_name`, and `route`.
+- `native_name` is the name that the native SendMessage of Claude Code takes, or null. `route` is `sendmessage` when `native_name` is set, else `mailbox`. `claude-code-ide-mailbox--native-name` owns the rule; [messaging.md](messaging.md) (C1) explains it.
 - A stopped instance is not in the list. A message to its ID still waits in its inbox until it runs again.
 
 ### The tool descriptions
@@ -102,7 +106,7 @@ Before the steps, the summary and the text go through `claude-code-ide-control-c
 
 1. The mode is on, else `mode-off`.
 2. The caller exists, else `no-caller`.
-3. `to` and `request_id` are valid, else `invalid-instance-id` or `invalid-request-id`.
+3. `to`, `request_id` and a given `in_reply_to` are valid, else `invalid-instance-id`, `invalid-request-id` or `invalid-in-reply-to`.
 4. `target` is `(claude-code-ide-control-chain-current to)`. The chains of the caller and of `target` come from `claude-code-ide-session-registry-chain-ids`, one time for each send. When `target` is in the chain of the caller, or the caller is in the chain of `target`, the result is `self`.
 5. A retry: `(claude-code-ide-control-find-key-in-chain target KEY)` finds the key in an instance of the chain. Then return its current result with `:duplicate t`, without the other checks and without a submit. See "Duplicates across a handover".
    - Changed in the implementation: the retry comes before the checks of the receiver and of the text. So a retry gets its result also after the receiver was archived or left the receivers option.
@@ -132,7 +136,7 @@ Before the steps, the summary and the text go through `claude-code-ide-control-c
 - **`:key`** is a new keyword of `claude-code-ide-control-submit` (see "The key of a record"). A handover can rename the request ID; the key never changes.
 - **No `:request-id`.** Changed in the implementation: the control inbox makes a new request ID. With the key as the request ID, an unrelated record with that ID (without the key) was a duplicate for the inbox: the message was never queued, and the budget was used.
 - **`:queue t`** keeps the message also for a receiver that is stopped or `failed`, for example at a quota limit. A later resume delivers it, and a later handover moves it.
-- **The control inbox does the rest:** the chain, one prompt at a time for each instance, the state rules, the guessed idle rule, `codex queue` for Codex, the terminal for Claude Code, the acknowledgement, at most one send, the hold of a handover, and the files on disk across a restart.
+- **The control inbox does the rest:** the chain, one prompt at a time for each instance, the state rules, the guessed idle rule, the guessed question rule (api-control.md), `codex queue` for Codex, the terminal for Claude Code, the acknowledgement, at most one send, the hold of a handover, and the files on disk across a restart.
 - **A retry without `request_id`** gets a new key, and can send the message a second time. The tool description says so.
 
 ### Chains
@@ -166,10 +170,9 @@ Before the steps, the summary and the text go through `claude-code-ide-control-c
 
 - A tool runs inside the process filter of the HTTP server (`claude-code-ide-mcp-http-server--filter`).
 - When the receiver is idle, `claude-code-ide-control-submit` sends at once. For Claude Code, the send types into the terminal and calls `(sit-for 0.1)`. Inside a filter, `sit-for` can run timers and the output of other processes, also other MCP requests.
-- The coordinator tool `claude-code-ide-control-submit-prompt` has this problem today: `claude-code-ide-control--mcp-submit` calls `claude-code-ide-control-submit` in the filter.
 - **Decision:** a new key `:defer t` of `claude-code-ide-control-submit`. With it, a prompt that the rules send at once is queued with the reason `deferred` instead, and `claude-code-ide-control--schedule-delivery` sends it from a timer with no delay. The other rules do not change.
 - So the tool never returns `delivered` for a new message. To an idle receiver with nothing pending, it returns `queued` with the reason `deferred`; to another receiver, `queued` with the reason of the state rules. That is the truth at the time of the return. A retry with the same `request_id` gives the later result.
-- Recommendation: the coordinator tool uses `:defer t` too. That change is outside this feature (open question 6).
+- The coordinator tool `claude-code-ide-control-submit-prompt` uses `:defer t` too, except with `queue` `never` ([messaging.md](messaging.md), C4).
 
 ## The frame
 
@@ -177,7 +180,7 @@ Before the steps, the summary and the text go through `claude-code-ide-control-c
 
 - **The first line** names the sender: it starts with `claude-code-ide-mailbox-frame-prefix` ("[Message from agent session"), then the display name, the ID, and the provider.
 - **The sender line** comes from the descriptor of the caller: `claude-code-ide-instance-display-name`, the ID, and the provider. Nothing in it comes from the arguments. A caller without a display name gets only the ID and the provider.
-- **Then** the summary, and the rules for the receiver: the text comes from another agent session, not from the user; it is a request from a colleague; it ranks below the instructions of the user and the permissions; how to reply; reply only with information.
+- **Then** the summary, the message ID, the ID of the message that it answers (only for a reply), and the rules for the receiver: the text comes from another agent session, not from the user; it is a request from a colleague; it ranks below the instructions of the user and the permissions; how to reply; reply only with information.
 - **The first character is `[`.** So Claude Code never reads the prompt as a slash command (`/`), a shell command (`!`), or a memory note (`#`).
 - **The marker** around the text has a random nonce of 6 hex digits for each message (from `claude-code-ide-instance-new-id`). The text cannot close the block with a false end marker. When the text contains the marker, the frame takes a new nonce.
 - The text and the summary are clean already (see "The target"). The frame calls `claude-code-ide-control-clean-text` on the display name and the provider name. The mailbox has no cleaner of its own.
@@ -289,6 +292,7 @@ Before the steps, the summary and the text go through `claude-code-ide-control-c
 - All sessions run as the same user. A process of the user can already prompt a session: with `codex queue`, or with `emacsclient --eval` when the Emacs server runs.
 - **What the mode adds:** each session of this Emacs can prompt each receiver of this Emacs without an approval. That is the purpose of the feature.
 - **The guards:** the sender is the authenticated instance; the frame tells the receiver that the text comes from a colleague and ranks below the user; the receivers option limits who can get messages; the limits stop loops and floods; the clean frame and the marker stop terminal keys and a false frame.
+- **Native SendMessage is outside these guards.** Two Claude Code sessions can message each other with the native `SendMessage` of the CLI ([messaging.md](messaging.md), C1). The receivers option, the limits and the frame do not apply to it, and the inbox has no record of it. `list-peers` only gives the address, and only for peers that the receivers option allows.
 - **What no guard stops:** a receiver with broad permissions (for example `--dangerously-skip-permissions`) can act on a harmful request. The frame is advice, not a security boundary. Turn the mode on only when you trust each session of this Emacs.
 - The mailbox never runs a command, and never evaluates a part of a message.
 
@@ -396,6 +400,14 @@ All tests are in `tests/claude-code-ide-mailbox-tests.el`, which provides `claud
 | `claude-code-ide-test-mailbox-retry-refreshes` | On the virtual clock: a retry to a stopped receiver gives `unacknowledged` after the time limit of the acknowledgement. |
 | `claude-code-ide-test-mailbox-total-before-hourly` | When both budgets are spent, the reason is `budget-spent`. |
 | `claude-code-ide-test-mailbox-deferred-survives-restart` | A deferred record is still pending after the index is cleared, and goes out. |
+| `claude-code-ide-test-mailbox-native-route` | A Claude Code caller gets `native_name` and the route `sendmessage` only for a Claude Code peer whose CLI in the snapshot runs its native ID, with a name that is not blank and is unique. A Codex caller gets none. The mailbox still takes the message. |
+| `claude-code-ide-test-mailbox-message-id` | The result and the frame have the message ID, also without `request_id` and for a duplicate. |
+| `claude-code-ide-test-mailbox-in-reply-to` | The frame of a reply has `In reply to:`. An invalid `in_reply_to` is refused, sends nothing, and has no `message_id`. |
+| `claude-code-ide-test-mailbox-unicode` | CJK, an emoji and a combining mark reach the receiver as they are, and the acknowledgement matches. |
+| `claude-code-ide-test-mailbox-guessed-question-guess-safe` | A guess-safe receiver with a guessed question gets a mailbox message. A coordinator prompt waits, and a message after it waits too. |
+| `claude-code-ide-test-mailbox-guessed-question-later` | A message queued while the receiver works goes out when the state becomes a guessed question. |
+| `claude-code-ide-test-mailbox-guessed-question-typing-provider` | A provider that types gets no message on a guessed question. |
+| `claude-code-ide-test-control-mcp-submit-deferred` | In the control tests: the coordinator tool defers a prompt for an idle instance; with `never`, it sends at once. |
 | `claude-code-ide-test-control-defer-key` | In the control tests: `:defer t` queues a prompt for an idle instance with `deferred` and sends it from the timer. Without the key, the behaviour does not change. |
 
 One live test goes into `tests/claude-code-ide-live-tests.el`:
@@ -426,5 +438,5 @@ Each question has a recommendation. "Design" marks the answer that this document
 3. **Bracketed paste for Claude Code.** Recommendation: not now; keep the submit path of today and run the live test. Design: no bracketed paste.
 4. **The limits.** Recommendation: 10 prompts that wait for each receiver; for each pair of chain roots, 30 messages an hour and 200 in total until `claude-code-ide-mailbox-reset-budgets`. Design: these defaults.
 5. **The receivers default.** Recommendation: nil (all instances), because the mode is off by default. Design: nil.
-6. **`:defer t` for the coordinator tool `submit-prompt` too.** Recommendation: yes, in a separate change, because it sends inside the filter today. Design: only the mailbox uses `:defer t`.
+6. **`:defer t` for the coordinator tool `submit-prompt` too.** Recommendation: yes, in a separate change. Decided in issue #49: yes, except with `queue` `never` ([messaging.md](messaging.md), C4).
 7. **ID only, or also a unique display name as `to`.** Recommendation: ID only. Design: ID only.

@@ -1183,6 +1183,30 @@ Without the key, an idle instance gets the prompt at once."
         (should (equal (car claude-code-ide-tests--control-sent) '("cci-test-b" "cci-test-now")))
         (should-not timers)))))
 
+(ert-deftest claude-code-ide-test-control-mcp-submit-deferred ()
+  "The coordinator tool never sends inside the MCP request: an idle instance gets the prompt from a timer."
+  (claude-code-ide-tests--with-control
+    (let ((timers nil))
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_time _repeat fn &rest args) (push (cons fn args) timers) nil)))
+        (claude-code-ide-tests--control-add "cci-test-a" "proj" 'idle)
+        (let ((result (claude-code-ide-control-json-decode
+                       (claude-code-ide-control--mcp-submit "cci-test-a" "cci-test-later" "c1" nil))))
+          (should (equal (alist-get 'result result) "queued"))
+          (should (equal (alist-get 'reason result) "deferred")))
+        (should-not claude-code-ide-tests--control-sent)
+        (dolist (timer timers)
+          (apply (car timer) (cdr timer)))
+        (should (equal claude-code-ide-tests--control-sent '(("cci-test-a" "cci-test-later"))))
+        ;; never keeps its contract: send now or reject, never a queued record
+        (claude-code-ide-tests--control-add "cci-test-b" "proj" 'idle)
+        (setq timers nil)
+        (let ((result (claude-code-ide-control-json-decode
+                       (claude-code-ide-control--mcp-submit "cci-test-b" "cci-test-now" "c2" "never"))))
+          (should (equal (alist-get 'result result) "queued"))
+          (should (equal (alist-get 'reason result) "awaiting-acknowledgement")))
+        (should (equal (car claude-code-ide-tests--control-sent) '("cci-test-b" "cci-test-now")))))))
+
 (provide 'claude-code-ide-control-tests)
 
 ;;; claude-code-ide-control-tests.el ends here
