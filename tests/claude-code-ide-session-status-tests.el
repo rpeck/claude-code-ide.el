@@ -1760,8 +1760,10 @@ gives up at its limit."
             (make-directory lock t)
             (with-temp-file (expand-file-name "pid" lock) (insert "999999\n"))
             (with-temp-buffer
+              ;; The loop runs under /bin/sh: the wait of dash never returns in
+              ;; a child of Emacs 28 on macOS (SIGCHLD stays blocked)
               (should (zerop (call-process
-                              shell nil t nil "-c"
+                              "/bin/sh" nil t nil "-c"
                               (format "i=0; while [ $i -lt 5 ]; do echo '{}' | %s %s %s n7 Stop & i=$((i+1)); done; wait"
                                       shell (shell-quote-argument script) (shell-quote-argument dir))))))
             (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
