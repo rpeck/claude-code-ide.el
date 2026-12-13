@@ -732,7 +732,9 @@ back once, from the crashed Emacs's entry."
     (should (equal (getenv "CCI_TEST_SECRET") "from-emacs"))))
 
 (ert-deftest claude-code-ide-test-registry-restore-survives-failures ()
-  "A quit or an error in one start of a restore does not stop the others."
+  "Restore schedules each successor after a start returns, including quit/error.
+A provider waiting for process output must not run another restore
+start inside its own stack."
   (claude-code-ide-tests--with-registry
     (let* ((config-dir (expand-file-name "claude" registry-dir))
            (process-environment (cons (concat "CLAUDE_CONFIG_DIR=" config-dir) process-environment))
@@ -745,6 +747,7 @@ back once, from the crashed Emacs's entry."
                  (lambda (_secs _repeat fn &rest args) (push (cons fn args) timers)))
                 ((symbol-function 'claude-code-ide-session-registry--start-entry)
                  (lambda (entry _prompt)
+                   (should-not timers)
                    (pcase (claude-code-ide-session-registry-entry-key entry)
                      ("a" (signal 'quit nil))
                      ("b" (error "Directory /x does not exist"))
@@ -752,9 +755,10 @@ back once, from the crashed Emacs's entry."
                 ((symbol-function 'message)
                  (lambda (format-string &rest args) (push (apply #'format format-string args) messages))))
         (claude-code-ide-session-registry--start-entries entries "note")
-        (should (= 3 (length timers)))
-        (dolist (timer (reverse timers))
-          (apply (car timer) (cdr timer))))
+        (should (= 1 (length timers)))
+        (while timers
+          (let ((timer (pop timers)))
+            (apply (car timer) (cdr timer)))))
       (should (equal started '("c")))
       (should (string-match-p "\\`Restored 1 session; failed: .*quit; .*Directory /x does not exist"
                               (car messages))))))
@@ -918,10 +922,19 @@ is non-nil, and its MCP setup is mocked."
          (claude-code-ide-tests--clear-processes)))))
 
 (defun claude-code-ide-tests--run-restore-timers (timers)
-  "Run the restore starts in TIMERS, oldest first; skip the other timers."
-  (dolist (timer (reverse timers))
-    (unless (symbolp (car timer))
-      (apply (car timer) (cdr timer)))))
+  "Run restore TIMERS and their successors, oldest first; skip other timers."
+  (let ((pending (reverse timers))
+        (schedule (symbol-function 'run-with-timer)))
+    (cl-letf (((symbol-function 'run-with-timer)
+               (lambda (delay repeat fn &rest args)
+                 (unless (symbolp fn)
+                   (setq pending (nconc pending (list (cons fn args)))))
+                 ;; Keep grace-period timers visible to the calling test.
+                 (apply schedule delay repeat fn args))))
+      (while pending
+        (let ((timer (pop pending)))
+          (unless (symbolp (car timer))
+            (apply (car timer) (cdr timer))))))))
 
 (defun claude-code-ide-tests--registry-project (dir name)
   "Return the project NAME in DIR, a new Git working tree."
@@ -1488,8 +1501,9 @@ The new fields are nil, and a field with a wrong type is dropped."
 ;;; Review fixes
 
 (ert-deftest claude-code-ide-test-registry-restore-skips-running-instance ()
-  "A restore skips an instance that runs, and an entry that changed after the plan.
-Neither becomes `failed'."
+  "Restore skips live instances and conversations, and changed entries.
+A manually resumed Codex conversation can have another instance ID.
+None of the skipped entries becomes `failed'."
   (claude-code-ide-tests--with-registry
     (let* ((config-dir (expand-file-name "claude" registry-dir))
            (process-environment (cons (concat "CLAUDE_CONFIG_DIR=" config-dir) process-environment))
@@ -1506,6 +1520,9 @@ Neither becomes `failed'."
                       "cci-test-dup" :session-id "cci-test-dup-native" :project-dir dir
                       :emacs-pid 999999991)
                      (claude-code-ide-tests--registry-entry
+                      "cci-test-cx-dup" :provider 'codex :session-id "cci-test-cx-native"
+                      :project-dir dir :emacs-pid 999999991)
+                     (claude-code-ide-tests--registry-entry
                       "cci-test-stale" :session-id "cci-test-stale-native" :project-dir dir
                       :emacs-pid 999999991 :started-at "2026-11-03T11:00:00Z"))))
             (claude-code-ide-tests--with-mocked-starts
@@ -1513,6 +1530,28 @@ Neither becomes `failed'."
               (claude-code-ide-instance-register
                (claude-code-ide-instance-create :id "cci-test-dup" :provider 'claude
                                                 :buffer live-buffer))
+              (claude-code-ide-instance-register
+               (claude-code-ide-instance-create :id "cci-test-manual-cx" :provider 'codex
+                                                :native-id "cci-test-cx-native"
+                                                :buffer live-buffer))
+              ;; IDs are provider-local; a stale descriptor is not a writer.
+              (should-not (claude-code-ide-session-registry--conversation-runs-p
+                           (claude-code-ide-tests--registry-entry
+                            "cci-test-other-provider" :provider 'claude
+                            :session-id "cci-test-cx-native")))
+              (claude-code-ide-instance-register
+               (claude-code-ide-instance-create :id "cci-test-dead-cx" :provider 'codex
+                                                :native-id "cci-test-dead-native"))
+              (should-not (claude-code-ide-session-registry--conversation-runs-p
+                           (claude-code-ide-tests--registry-entry
+                            "cci-test-dead-record" :provider 'codex
+                            :session-id "cci-test-dead-native")))
+              (should-not (member "cci-test-cx-dup"
+                                  (mapcar #'claude-code-ide-session-registry-entry-key
+                                          (claude-code-ide-session-registry--restorable-entries))))
+              (should-error (claude-code-ide-session-registry--start-entry
+                             (claude-code-ide-tests--registry-get "cci-test-cx-dup") nil)
+                            :type 'claude-code-ide-session-registry-running)
               (claude-code-ide-tests--collect-messages messages
                 (claude-code-ide-restore-sessions)
                 ;; The user closes the other session before its timer fires
