@@ -261,12 +261,12 @@ the launch), and $prefix and $suffix of the event file name.
   and then the creation of $lock/own with noclobber: two processes can
   both see `mkdir' succeed (the mkdir of uutils), but only one creates
   own.  own holds the PID of the hook script, which runs while it holds
-  the lock; see `claude-code-ide-session-status--remove-old-locks'.  It reads the
-  real time with `date +%s' at each try, and gives up after more than
-  `claude-code-ide-session-status-hook-time-limit' seconds, after 20
-  tries per second of the limit (a backstop that needs no clock), or
-  when the clock steps back.  It counts from the first `date' that
-  gives a number; without one, the tries count.
+  the lock; see `claude-code-ide-session-status--remove-old-locks'.
+  It reads the real time with `date +%s' at each try, and gives up
+  after more than `claude-code-ide-session-status-hook-time-limit'
+  seconds, after 20 tries per second of the limit (a backstop that
+  needs no clock), or when the clock steps back.  It counts from the
+  first `date' that gives a number; without one, the tries count.
 - A hook that gives up removes $tmp, writes one line to
   $dir/hook-errors.log, and exits 0.  At 64 KiB the log moves to
   hook-errors.log.1 first.
@@ -470,15 +470,21 @@ holder still runs stays: that hook only paused (issue #61)."
 (defun claude-code-ide-session-status--lock-process-live-p (lock)
   "Return non-nil when a process that LOCK names still runs.
 The file own names the hook script that claimed LOCK, and the file pid
-the child that numbers under it.  A missing or empty file names none."
+the child that numbers under it.  A missing or empty file names none.
+A process that started after its file was written has a reused PID,
+and counts as gone."
   (cl-some (lambda (name)
-             (let ((pid (string-to-number
-                         (or (ignore-errors
-                               (claude-code-ide-session-registry--file-string
-                                (expand-file-name name lock)))
-                             ""))))
-               (when-let* ((attributes (and (> pid 0) (process-attributes pid))))
-                 (not (equal (alist-get 'state attributes) "Z")))))
+             (let* ((file (expand-file-name name lock))
+                    (pid (string-to-number
+                          (or (ignore-errors (claude-code-ide-session-registry--file-string file)) "")))
+                    (attributes (and (> pid 0) (process-attributes pid)))
+                    (start (alist-get 'start attributes))
+                    (written (file-attribute-modification-time (file-attributes file))))
+               (and attributes
+                    (not (equal (alist-get 'state attributes) "Z"))
+                    ;; A process that started after the file has a reused PID
+                    (or (null start) (null written)
+                        (time-less-p start (time-add written 1))))))
            '("own" "pid")))
 
 (defun claude-code-ide-session-status--parse-json (text &optional false-object)
@@ -543,7 +549,8 @@ file and renamed."
 
 (defun claude-code-ide-session-status--remove-stale-locks ()
   "Delete counter locks and break tokens older than three seconds.
-See `claude-code-ide-session-status--remove-old-locks'."
+Only those whose hook and holder no longer run; see
+`claude-code-ide-session-status--remove-old-locks'."
   (claude-code-ide-session-status--remove-old-locks
    (claude-code-ide-session-status--events-directory)
    "\\`\\.[0-9a-f]+\\.lock\\(?:\\.break\\)?\\'"))

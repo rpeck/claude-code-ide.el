@@ -57,7 +57,7 @@ The Claude Code hook script and the Codex hook script share one lock section. Em
 - **Few processes.** A try runs `mkdir`, a subshell that creates `<lock>/own`, one `date`, and one `sleep 0.05`. The `pid` of the holder is read once a second at most.
 - **Giving up.** The hook removes its temporary file, drops its event, and exits with 0. So it never fails the tool call of the CLI. It writes one line to `hook-errors.log` in the events folder. At 64 KiB the log moves to `hook-errors.log.1` (one old generation) first.
 - **The status buffer shows dropped events.** When the logs (of Claude Code and Codex, with their `.1` files) have lines that you did not look at, the first line of the status buffer says how many events were dropped. RET on that line shows the log and clears the notice.
-- **A dead holder.** From 2 seconds of waiting on (earlier for a limit under 3 seconds), once a second, the hook reads the PID of the holder. When that process is gone, the hook tries to get the break token `<lock>.break` (claimed like the lock). Only the waiter with the token breaks the lock, and only if the PID is still the one it saw dead; then it removes the token. A waiter without the token waits on. Emacs removes locks and tokens older than 3 seconds too, but only when neither the hook in `own` nor the holder in `pid` still runs: a live hook that paused keeps its lock (issue #61).
+- **A dead holder.** From 2 seconds of waiting on (earlier for a limit under 3 seconds), once a second, the hook reads the PID of the holder. When that process is gone, the hook tries to get the break token `<lock>.break` (claimed like the lock). Only the waiter with the token breaks the lock, and only if the PID is still the one it saw dead; then it removes the token. A waiter without the token waits on. Emacs removes locks and tokens older than 3 seconds too, but only when neither the hook in `own` nor the holder in `pid` still runs: a live hook that paused keeps its lock (issue #61). A process that started after its PID file was written has a reused PID, and counts as gone.
 - **The true holder.** A child `sh` holds the lock and numbers the event. It writes its own PID into the lock, so a waiter sees the process that really holds the lock.
 - **The CLI timeout.** Claude Code and Codex stop a hook at its timeout. Both get the limit plus 5 seconds (15 s at the default), so the script always gives up first.
 - **One value for each report directory.** The limit is a defcustom. Emacs writes it into the scripts (`limit=10`), and the content check at each launch rewrites a script with another value. A change applies to the next start.
@@ -213,7 +213,7 @@ Emacs reads the files at a file notification, and every 2 seconds. For each file
    - Another event with an unknown `session_id` is dropped. A nested session has its own `session_id`; its `SessionStart` never comes, because the script drops it (`CODEX_THREAD_ID`).
 5. Emacs applies the event, notes the `model` and the native ID in the descriptor, and dispatches the common event.
 
-Emacs deletes each file, also a file that it does not apply. Locks older than 3 seconds are deleted.
+Emacs deletes each file, also a file that it does not apply. Locks older than 3 seconds are deleted when their hook and holder no longer run (see "A dead holder").
 
 So an event of an earlier launch (for example before a resume) changes nothing, and nothing is dispatched for it.
 

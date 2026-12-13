@@ -376,7 +376,8 @@ They do not depend on the instance, so one trust covers all launches."
 
 (defun claude-code-ide-codex-events--remove-stale-locks ()
   "Delete counter locks and break tokens older than three seconds.
-See `claude-code-ide-session-status--remove-old-locks'."
+Only those whose hook and holder no longer run; see
+`claude-code-ide-session-status--remove-old-locks'."
   (claude-code-ide-session-status--remove-old-locks
    (claude-code-ide-codex-events--events-directory) "\\`\\..+\\.lock\\(?:\\.break\\)?\\'"))
 
