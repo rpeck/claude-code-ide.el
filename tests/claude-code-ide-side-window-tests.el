@@ -148,14 +148,19 @@
              (dolist (session sessions)
                (claude-code-ide--display-buffer-in-side-window
                 (claude-code-ide-mcp-session-buffer session)))
-             (select-window (get-buffer-window focus))
+             ;; The new tab opens from the main window: Emacs 28's
+             ;; `tab-bar-new-tab' splits the selected window, and a side
+             ;; window cannot be split.  The focus is the last session used.
+             (setq claude-code-ide--last-accessed-buffer focus)
+             (select-window (window-main-window))
              (tab-bar-new-tab)
              (claude-code-ide--strip-new-tab-claude-windows)
              (should (= 1 (length (window-list))))
              (claude-code-ide-set-side-window-scope 'single)
              (tab-bar-select-tab 1)
              (should (= 2 (length (window-list))))
-             (should (eq focus (window-buffer (selected-window))))
+             (should (get-buffer-window focus))
+             (should-not (window-parameter (selected-window) 'window-side))
              (claude-code-ide-set-side-window-scope 'project)
              (should (= 3 (length (window-list))))
              (tab-bar-select-tab 2)
