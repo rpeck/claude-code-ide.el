@@ -64,7 +64,7 @@ This package integrates coding-agent CLIs with Emacs via the Model Context Proto
 - Control operations and the inbox: docs/api-control.md.
 - Reviews and dedicated ediff frames: docs/review.md.
 - Handover: docs/handover.md. Several instances in one worktree: docs/handover-several.md. The handover document: docs/handover-document.md. Process trees: docs/process-tree.md.
-- The mailbox between agent sessions: docs/mailbox.md.
+- The mailbox between agent sessions: docs/mailbox.md. Messages across providers, the native SendMessage route of Claude Code, and the diagnosis of issue #49: docs/messaging.md.
 - Updating the package and reloading it in a running Emacs: docs/updating.md.
 - Live tests with the real CLIs: docs/live-tests.md.
 
