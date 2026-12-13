@@ -197,23 +197,28 @@ read sees no draft when the whole input matches one of them."
   :group 'claude-code-ide-handover)
 
 (defcustom claude-code-ide-handover-codex-footer-regexps
-  '("\\`[[:alnum:]][[:alnum:]._/:-]*\\(?: [[:alnum:]][[:alnum:]._/:-]*\\)* \\(?:minimal\\|low\\|medium\\|high\\|xhigh\\) · [^ ].*\\'")
+  '("\\`[[:alnum:]][[:alnum:]._/:-]* \\(?:minimal\\|low\\|medium\\|high\\|xhigh\\) · [^ ].*\\'")
   "Regexps of the footer row under the Codex composer.
-The screen read of an unsent draft counts the last row of a Codex
-screen as the footer only when one of them matches the whole row
-\(without the spaces at its ends; case counts).  An entry must match a
-whole footer layout, from \\=\\` to \\=\\': a match of a part of the row
-does not count, so that a row of the user's text with a footer phrase
-stays in the draft.  The default is the form of Codex 0.164 and 0.177:
-the model (one or more words), the reasoning effort, and \" · \" with
-the folder, as in \"GPT-5.6-Terra low · ~\" or \"GPT-6.1 Terra low ·
-~/src\".  A hint row such as \"? for shortcuts\" or
-\"100% context left\" counts only on the row next to that form
-\(`claude-code-ide-handover--codex-footer-hints'), because a user can
-type it.  Without a footer, the read is unsure, and the text of the
-composer region is shown as maybe a draft.  Add a regexp when a new
-Codex version shows another footer; an entry that the user can type
-as a row of a draft can hide that row."
+The screen read of an unsent draft counts a row of a Codex screen as
+the footer only when one of them matches the whole row (without the
+spaces at its ends; case counts): in Codex 0.164 the last row, in
+Codex 0.177 the row right under the rule at the left edge under the
+composer.  An entry must match a whole footer layout, from \\=\\` to
+\\=\\': a match of a part of the row does not count, so that a row of
+the user's text with a footer phrase stays in the draft.  The default
+is the form of Codex 0.164: the model, the reasoning effort, and
+\" · \" with the folder, as in \"GPT-5.6-Terra low · ~\".  Right under
+the rule of Codex 0.177, a row of the form
+`claude-code-ide-handover--codex-ruled-footer' counts too, with a
+model of several words, as in \"GPT-6.1 Terra low · ~/src\".  That
+form comes from the package: a customized list keeps working for
+0.164 and needs no entry for 0.177.  A hint row such as \"? for
+shortcuts\" or \"100% context left\" counts only on the row next to a
+footer row (`claude-code-ide-handover--codex-footer-hints'), because
+a user can type it.  Without a footer, the read is unsure, and the
+text of the composer region is shown as maybe a draft.  Add a regexp
+when a new Codex version shows another footer; an entry that the user
+can type as a row of a draft can hide that row."
   :type '(repeat regexp)
   :group 'claude-code-ide-handover)
 
@@ -1624,16 +1629,29 @@ The spaces at the ends of ROW do not count, and case does."
   "Regexp of a rule row of Codex 0.177 at the left edge, around its composer.
 The rows of a draft are indented, so a draft row is never such a rule.")
 
+(defconst claude-code-ide-handover--codex-ruled-footer
+  "\\`[[:alnum:]][[:alnum:]._/:-]*\\(?: [[:alnum:]][[:alnum:]._/:-]*\\)* \\(?:minimal\\|low\\|medium\\|high\\|xhigh\\) · [^ ].*\\'"
+  "Regexp of the whole footer row of Codex 0.177, with a model of several words.
+It counts only right under a rule (`claude-code-ide-handover--codex-rule')
+after the › row: alone, a row of this form can be the user's text.")
+
 (defun claude-code-ide-handover--codex-footer-size (lines start last)
   "Return how many rows at the end of the Codex screen LINES are the footer.
 START is the last › row and LAST the last row with text.  The footer is
 a row of `claude-code-ide-handover-codex-footer-regexps' at the end,
 with a hint row (`claude-code-ide-handover--codex-footer-hints') next to
 it, and the rule row (`claude-code-ide-handover--codex-rule') right
-above them when there is one: 0 to 3."
+above them when there is one: 0 to 3.  Right under that rule, a row of
+`claude-code-ide-handover--codex-ruled-footer' is a footer row too."
   (let* ((footer-p (lambda (index)
-                     (claude-code-ide-handover--whole-row-p
-                      claude-code-ide-handover-codex-footer-regexps (nth index lines))))
+                     (or (claude-code-ide-handover--whole-row-p
+                          claude-code-ide-handover-codex-footer-regexps (nth index lines))
+                         (and (< start (1- index))
+                              (string-match-p claude-code-ide-handover--codex-rule
+                                              (nth (1- index) lines))
+                              (claude-code-ide-handover--whole-row-p
+                               (list claude-code-ide-handover--codex-ruled-footer)
+                               (nth index lines))))))
          (hint-p (lambda (index)
                    (claude-code-ide-handover--whole-row-p
                     claude-code-ide-handover--codex-footer-hints (nth index lines))))
@@ -1775,7 +1793,8 @@ is how many rows at the end are surely the footer.  This rule is the
 guard's own, independent of the reader, and minimal: a regexp of
 `claude-code-ide-handover-codex-footer-regexps' must match a whole row.
 That row is the footer when it is the last row (Codex 0.164).  When it
-is right under the first rule row after the › row
+\(or a row of `claude-code-ide-handover--codex-ruled-footer') is right
+under the first rule row after the › row
 \(`claude-code-ide-handover--codex-rule', Codex 0.177), that rule and
 every row from it to the end are the footer: a draft row is indented,
 so it is never that rule.  Otherwise a hint row next to the footer row
@@ -1794,7 +1813,11 @@ is text that the guard keeps."
       (cons (cons (claude-code-ide-handover--codex-first-row (nth start lines))
                   (cl-subseq lines (1+ start) (1+ last)))
             (cond
-             ((and rule (funcall footer-p (1+ rule))) (- (1+ last) rule))
+             ((and rule (claude-code-ide-handover--whole-row-p
+                         (cons claude-code-ide-handover--codex-ruled-footer
+                               claude-code-ide-handover-codex-footer-regexps)
+                         (nth (1+ rule) lines)))
+              (- (1+ last) rule))
              ((and (< start last) (funcall footer-p last)) 1)
              (t 0))))))
 
