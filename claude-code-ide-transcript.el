@@ -621,12 +621,40 @@ FILE is read, because the metadata is its first record: the first BYTES,
 ;;; Format of a transcript
 
 (defvar claude-code-ide-transcript-readers
-  '((claude . claude-code-ide-transcript-read-claude)
-    (codex . claude-code-ide-transcript-read-codex))
+  '((claude . claude-code-ide-transcript--read-claude-full)
+    (codex . claude-code-ide-transcript--read-codex-full))
   "Alist of (FORMAT . READER).
 FORMAT is the name of the provider that writes the transcript.  READER
 is called with the file and the root directory for relative paths, and
-returns the turns.")
+returns (:turns TURNS :meta META :end-record END), or only the turns.
+END is the line number (an integer) of the last record of the file
+that gave a turn, or nil.  A handover leg ends there; see
+`claude-code-ide-transcript--leg-read'.")
+
+(defun claude-code-ide-transcript--upgrade-readers (readers)
+  "Return READERS with the readers that give only turns of CC and Codex replaced.
+A reload keeps the old value of `claude-code-ide-transcript-readers',
+whose readers gave no metadata and no end of a leg."
+  (mapcar (lambda (entry)
+            (pcase (cdr entry)
+              ('claude-code-ide-transcript-read-claude
+               (cons (car entry) 'claude-code-ide-transcript--read-claude-full))
+              ('claude-code-ide-transcript-read-codex
+               (cons (car entry) 'claude-code-ide-transcript--read-codex-full))
+              (_ entry)))
+          readers))
+
+;; shortcut: fixes only a value kept by a reload; remove after the next release
+(setq claude-code-ide-transcript-readers
+      (claude-code-ide-transcript--upgrade-readers claude-code-ide-transcript-readers))
+
+(defun claude-code-ide-transcript--call-reader (reader file root)
+  "Return (:turns :meta :end-record) of FILE from READER with ROOT.
+A reader that gives only the turns gets nil for :meta and :end-record."
+  (let ((result (funcall reader file root)))
+    (if (keywordp (car-safe result))
+        result
+      (list :turns result :meta nil :end-record nil))))
 
 (defun claude-code-ide-transcript-format (file)
   "Return the format of the transcript FILE: `claude', `codex', or nil.
@@ -660,7 +688,7 @@ that does not exist or has no known format gives nil."
   (when (and (stringp file) (file-readable-p file))
     (let* ((format (or format (claude-code-ide-transcript-format file)))
            (reader (alist-get format claude-code-ide-transcript-readers)))
-      (and reader (funcall reader file root)))))
+      (and reader (plist-get (claude-code-ide-transcript--call-reader reader file root) :turns)))))
 
 ;;; Workspace state
 
@@ -1059,9 +1087,9 @@ Return nil when not even the heading and the note fit."
 (defun claude-code-ide-transcript--leg-read (leg root)
   "Return (:format :turns :meta :end-record) of the transcript of LEG.
 The transcript of LEG is read one time.  :format is the provider of
-LEG when it has a reader, else it comes from the file.  :meta is the
-Codex session metadata, or nil.  :end-record is the line of the last
-record that gave a turn, or nil for a reader of another package.
+LEG when it has a reader, else it comes from the file.  :meta and
+:end-record come from the reader (see `claude-code-ide-transcript-readers');
+both are nil for a reader that gives only the turns.
 Tool paths are relative to ROOT.  A leg without a readable transcript
 gives nil."
   (let* ((file (plist-get leg :transcript))
@@ -1071,13 +1099,8 @@ gives nil."
                                provider
                              (claude-code-ide-transcript-format file))))
          (reader (alist-get format claude-code-ide-transcript-readers)))
-    (cond
-     ((null reader) nil)
-     ((eq reader #'claude-code-ide-transcript-read-codex)
-      (cons :format (cons format (claude-code-ide-transcript--read-codex-full file root))))
-     ((eq reader #'claude-code-ide-transcript-read-claude)
-      (cons :format (cons format (claude-code-ide-transcript--read-claude-full file root))))
-     (t (list :format format :turns (funcall reader file root) :meta nil :end-record nil)))))
+    (when reader
+      (cons :format (cons format (claude-code-ide-transcript--call-reader reader file root))))))
 
 (defun claude-code-ide-transcript--split-bootstrap (turns)
   "Return (KEPT . DOCUMENTS) for TURNS.

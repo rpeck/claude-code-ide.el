@@ -849,14 +849,14 @@ The texts follow the captures and the reports of the T1 and T2 tests.")
             (should (eq (claude-code-ide-codex-screen-dialog buffer) (car screen)))
           (kill-buffer buffer))))
     ;; A dialog that scrolled off the screen does not count
-    (let ((claude-code-ide-codex--screen-lines 6)
+    (let ((claude-code-ide-screen--fallback-lines 6)
           (buffer (claude-code-ide-codex-tests--screen
                    (concat (alist-get 'hooks-review claude-code-ide-codex-tests--screens)
                            (alist-get nil claude-code-ide-codex-tests--screens)))))
       (unwind-protect
           (progn
             (should-not (claude-code-ide-codex-screen-dialog buffer))
-            (let ((claude-code-ide-codex--screen-lines 40))
+            (let ((claude-code-ide-screen--fallback-lines 40))
               (should (eq (claude-code-ide-codex-screen-dialog buffer) 'hooks-review))))
         (kill-buffer buffer)))
     ;; A dead buffer has no dialog
@@ -895,22 +895,22 @@ the size of that window."
     (unwind-protect
         (progn
           ;; No window shows the buffer
-          (should-not (claude-code-ide-codex-screen-window buffer))
+          (should-not (claude-code-ide-screen-window buffer))
           (save-window-excursion
             (set-window-buffer (selected-window) buffer)
             ;; The window of the initial frame of batch Emacs
-            (should-not (claude-code-ide-codex--display-frame-p (selected-frame)))
-            (should-not (claude-code-ide-codex-screen-window buffer))
+            (should-not (claude-code-ide-screen--display-frame-p (selected-frame)))
+            (should-not (claude-code-ide-screen-window buffer))
             ;; A frame on a display, visible or not
-            (cl-letf (((symbol-function 'claude-code-ide-codex--display-frame-p)
+            (cl-letf (((symbol-function 'claude-code-ide-screen--display-frame-p)
                        (lambda (frame) (eq frame (selected-frame)))))
-              (should (eq (claude-code-ide-codex-screen-window buffer) (selected-window))))))
+              (should (eq (claude-code-ide-screen-window buffer) (selected-window))))))
       (kill-buffer buffer))))
 
 (ert-deftest claude-code-ide-test-codex-screen-text-without-display-window ()
   "A window of the initial frame does not set the size of the screen."
   (let ((buffer (generate-new-buffer " *cci-test-screen-text*"))
-        (claude-code-ide-codex--screen-lines 50))
+        (claude-code-ide-screen--fallback-lines 50))
     (unwind-protect
         (with-current-buffer buffer
           (dotimes (i 100) (insert (format "line %d\n" (1+ i))))
@@ -918,12 +918,12 @@ the size of that window."
             (set-window-buffer (selected-window) buffer)
             (should (< (window-body-height (selected-window)) 50))
             ;; The last 50 lines, and the empty line after the last newline
-            (should (string-prefix-p "line 52\n" (claude-code-ide-codex--screen-text buffer)))
+            (should (string-prefix-p "line 52\n" (claude-code-ide-screen-text buffer)))
             ;; A window of a frame on a display sets it
-            (cl-letf (((symbol-function 'claude-code-ide-codex--display-frame-p) #'always))
+            (cl-letf (((symbol-function 'claude-code-ide-screen--display-frame-p) #'always))
               (let ((height (window-body-height (selected-window))))
                 (should (string-prefix-p (format "line %d\n" (- 102 height))
-                                         (claude-code-ide-codex--screen-text buffer)))))))
+                                         (claude-code-ide-screen-text buffer)))))))
       (kill-buffer buffer))))
 
 (ert-deftest claude-code-ide-test-codex-screen-dialog-approval-tail-structure ()
@@ -951,7 +951,7 @@ The frame of batch Emacs counts as a frame of a display here."
            (set-window-buffer (selected-window) buffer)
            (let ((other (split-window (selected-window) (+ ,top 1))))
              (set-window-buffer other buffer)
-             (cl-letf (((symbol-function 'claude-code-ide-codex--display-frame-p) #'always))
+             (cl-letf (((symbol-function 'claude-code-ide-screen--display-frame-p) #'always))
                ,@body)))
        (kill-buffer buffer))))
 
@@ -964,13 +964,13 @@ The frame of batch Emacs counts as a frame of a display here."
       ;; The terminal gets the smallest window by default
       (let ((window-adjust-process-window-size-function #'window-adjust-process-window-size-smallest))
         (should (string-prefix-p (format "line %d\n" (- 102 (car heights)))
-                                 (claude-code-ide-codex--screen-text buffer)))
-        (should-not (claude-code-ide-codex-screen-whole-p buffer)))
+                                 (claude-code-ide-screen-text buffer)))
+        (should-not (claude-code-ide-screen-whole-p buffer)))
       ;; Or the largest
       (let ((window-adjust-process-window-size-function #'window-adjust-process-window-size-largest))
         (should (string-prefix-p (format "line %d\n" (- 102 (cadr heights)))
-                                 (claude-code-ide-codex--screen-text buffer)))
-        (should-not (claude-code-ide-codex-screen-whole-p buffer))))))
+                                 (claude-code-ide-screen-text buffer)))
+        (should-not (claude-code-ide-screen-whole-p buffer))))))
 
 (ert-deftest claude-code-ide-test-codex-screen-size-of-the-backend ()
   "The terminal size of eat or ghostel sets the screen, and makes a read whole."
@@ -980,22 +980,22 @@ The frame of batch Emacs counts as a frame of a display here."
       (setq-local eat-terminal 'cci-test-terminal))
     (cl-letf (((symbol-function 'eat-term-size)
                (lambda (terminal) (should (eq terminal 'cci-test-terminal)) '(80 . 33))))
-      (should (= (claude-code-ide-codex--terminal-lines buffer) 33))
-      (should (string-prefix-p "line 69\n" (claude-code-ide-codex--screen-text buffer)))
-      (should (claude-code-ide-codex-screen-whole-p buffer)))
+      (should (= (claude-code-ide-screen--terminal-lines buffer) 33))
+      (should (string-prefix-p "line 69\n" (claude-code-ide-screen-text buffer)))
+      (should (claude-code-ide-screen-whole-p buffer)))
     (with-current-buffer buffer
       (kill-local-variable 'eat-terminal)
       ;; ghostel keeps its rows
       (setq-local ghostel--term-rows 20))
-    (should (= (claude-code-ide-codex--terminal-lines buffer) 20))
-    (should (string-prefix-p "line 82\n" (claude-code-ide-codex--screen-text buffer)))
-    (should (claude-code-ide-codex-screen-whole-p buffer)))
+    (should (= (claude-code-ide-screen--terminal-lines buffer) 20))
+    (should (string-prefix-p "line 82\n" (claude-code-ide-screen-text buffer)))
+    (should (claude-code-ide-screen-whole-p buffer)))
   ;; A size of the backend without a window of a display: no read is whole
   (let ((buffer (generate-new-buffer " *cci-test-no-window*")))
     (unwind-protect
         (progn
           (with-current-buffer buffer (setq-local ghostel--term-rows 20))
-          (should-not (claude-code-ide-codex-screen-whole-p buffer)))
+          (should-not (claude-code-ide-screen-whole-p buffer)))
       (kill-buffer buffer))))
 
 (ert-deftest claude-code-ide-test-codex-screen-one-window-is-whole ()
@@ -1005,10 +1005,10 @@ The frame of batch Emacs counts as a frame of a display here."
         (save-window-excursion
           (delete-other-windows)
           (set-window-buffer (selected-window) buffer)
-          (should-not (claude-code-ide-codex-screen-whole-p buffer))
-          (cl-letf (((symbol-function 'claude-code-ide-codex--display-frame-p) #'always))
-            (should-not (claude-code-ide-codex--terminal-lines buffer))
-            (should (claude-code-ide-codex-screen-whole-p buffer))))
+          (should-not (claude-code-ide-screen-whole-p buffer))
+          (cl-letf (((symbol-function 'claude-code-ide-screen--display-frame-p) #'always))
+            (should-not (claude-code-ide-screen--terminal-lines buffer))
+            (should (claude-code-ide-screen-whole-p buffer))))
       (kill-buffer buffer))))
 
 (ert-deftest claude-code-ide-test-codex-screen-custom-size-function-unsure ()
@@ -1021,15 +1021,15 @@ also as a buffer-local value."
         (save-window-excursion
           (delete-other-windows)
           (set-window-buffer (selected-window) buffer)
-          (cl-letf (((symbol-function 'claude-code-ide-codex--display-frame-p) #'always))
+          (cl-letf (((symbol-function 'claude-code-ide-screen--display-frame-p) #'always))
             (with-current-buffer buffer
               (setq-local window-adjust-process-window-size-function
                           (lambda (_process _windows) (cons 80 40))))
-            (should-not (claude-code-ide-codex-screen-whole-p buffer))
+            (should-not (claude-code-ide-screen-whole-p buffer))
             (with-current-buffer buffer
               (setq-local window-adjust-process-window-size-function
                           #'window-adjust-process-window-size-largest))
-            (should (claude-code-ide-codex-screen-whole-p buffer))))
+            (should (claude-code-ide-screen-whole-p buffer))))
       (kill-buffer buffer))))
 
 ;;; Commands

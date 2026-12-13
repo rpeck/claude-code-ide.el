@@ -161,6 +161,36 @@ A tool call of the import becomes a tool line; its result is left out."
                    :tools ("Read: file: README.md")
                    :time "2026-11-17T11:03:00.000Z")))))
 
+(ert-deftest claude-code-ide-test-transcript-reader-forms ()
+  "A reader gives (:turns :meta :end-record), or only the turns, as a reader of another package."
+  (claude-code-ide-transcript-tests--with-dir dir
+    (let* ((file (concat dir "cci-test.jsonl"))
+           (turns '((:role user :text "cci-test prompt" :tools nil :time nil)))
+           (claude-code-ide-transcript-readers
+            `((cci-test-full . ,(lambda (_file _root)
+                                  (list :turns turns :meta '(:id "cci-test-id") :end-record 7)))
+              (cci-test-turns . ,(lambda (_file _root) turns)))))
+      (write-region "" nil file)
+      (should (equal (claude-code-ide-transcript--leg-read
+                      (list :transcript file :provider 'cci-test-full) dir)
+                     (list :format 'cci-test-full :turns turns :meta '(:id "cci-test-id") :end-record 7)))
+      (should (equal (claude-code-ide-transcript--leg-read
+                      (list :transcript file :provider 'cci-test-turns) dir)
+                     (list :format 'cci-test-turns :turns turns :meta nil :end-record nil)))
+      (should (equal (claude-code-ide-transcript-read file 'cci-test-full) turns))
+      (should (equal (claude-code-ide-transcript-read file 'cci-test-turns) turns)))))
+
+(ert-deftest claude-code-ide-test-transcript-readers-after-reload ()
+  "A reader list kept by a reload gets the full readers; other entries stay."
+  (let ((other (lambda (_file _root) nil)))
+    (should (equal (claude-code-ide-transcript--upgrade-readers
+                    `((claude . claude-code-ide-transcript-read-claude)
+                      (codex . claude-code-ide-transcript-read-codex)
+                      (cci-test . ,other)))
+                   `((claude . claude-code-ide-transcript--read-claude-full)
+                     (codex . claude-code-ide-transcript--read-codex-full)
+                     (cci-test . ,other))))))
+
 (ert-deftest claude-code-ide-test-transcript-format-and-read ()
   "The format comes from the file, and `claude-code-ide-transcript-read' uses it."
   (should (eq (claude-code-ide-transcript-format

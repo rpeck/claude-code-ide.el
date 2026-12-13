@@ -53,6 +53,7 @@
 (require 'claude-code-ide-provider)
 (require 'claude-code-ide-session-registry)
 (require 'claude-code-ide-control)
+(require 'claude-code-ide-screen)
 (require 'claude-code-ide-process nil t)
 (require 'claude-code-ide-transcript nil t)
 
@@ -1344,21 +1345,6 @@ counts."
                     (claude-code-ide-control--pending-records source))
            (< (float-time) (claude-code-ide-handover--run-ack-deadline run))))))
 
-(declare-function claude-code-ide-codex--screen-text "claude-code-ide-codex" (buffer))
-
-(defun claude-code-ide-handover--screen-text (buffer)
-  "Return the text of the terminal screen of BUFFER.
-The screen read of the Codex dialogs (`claude-code-ide-codex--screen-text')
-knows the size of the terminal of each backend (vterm, eat, ghostel);
-without it, the screen is the last 50 lines of BUFFER."
-  (if (fboundp 'claude-code-ide-codex--screen-text)
-      (claude-code-ide-codex--screen-text buffer)
-    (with-current-buffer buffer
-      (save-excursion
-        (goto-char (point-max))
-        (forward-line -49)
-        (buffer-substring-no-properties (line-beginning-position) (point-max))))))
-
 (defun claude-code-ide-handover--screen-lines (text)
   "Return the lines of the screen TEXT, without trailing spaces.
 A no-break space counts as a space, and a carriage return is dropped,
@@ -1867,7 +1853,7 @@ terminal buffer gives unsure."
       (condition-case err
           (claude-code-ide-handover--read-draft
            (claude-code-ide-instance-provider instance)
-           (claude-code-ide-handover--screen-text buffer))
+           (claude-code-ide-screen-text buffer))
         (error (list :status 'unsure :why (error-message-string err)))))))
 
 (defun claude-code-ide-handover--draft-cleared-p (run)

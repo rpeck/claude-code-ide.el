@@ -181,7 +181,7 @@ Emacs saves each stage in the registry entry of the source **before** the step o
 
 The user may have typed a prompt into the source without sending it. The stop would lose it, and the document would not carry it.
 
-- **The check.** In the quiescing, when the source is quiet and before the stop, the handover reads the terminal screen of the source (`claude-code-ide-handover--source-draft`). It uses the screen read of the Codex dialogs, which knows the terminal size of vterm, eat and ghostel. It runs once; its result is kept in the run.
+- **The check.** In the quiescing, when the source is quiet and before the stop, the handover reads the terminal screen of the source (`claude-code-ide-handover--source-draft`). It uses `claude-code-ide-screen-text` (`claude-code-ide-screen.el`): the size from eat or ghostel, else the height of the windows of a display, else 50 lines. It runs once; its result is kept in the run.
   - **Claude Code:** the text in the input box, after the prompt marker `❯` (or `>` in the older box). The reader finds the box by its geometry, not by the last two rule lines:
     - The bottom rule is the last rule at the left edge of the screen. The rows under it are the status lines.
     - The top rule is the rule at the left edge above it. It can hold the session title, as in `──── my title ─`. The older box has `╭─╮` over `╰─╯`.

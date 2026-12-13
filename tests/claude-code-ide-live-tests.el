@@ -950,11 +950,11 @@ a call that the test did not ask for.  Return non-nil."
 
 (defun claude-code-ide-live-tests--approval-on-screen-p (buffer)
   "Return non-nil when the terminal BUFFER shows an approval dialog now.
-Only the screen counts (`claude-code-ide-codex--screen-text': the last
+Only the screen counts (`claude-code-ide-screen-text': the last
 lines of the buffer), not the scrollback: an old dialog there would
 make the test type its answer into the composer."
   (string-match-p "Do you want to proceed\\|Allow the"
-                  (claude-code-ide-codex--screen-text buffer)))
+                  (claude-code-ide-screen-text buffer)))
 
 (defun claude-code-ide-live-tests--approve-while (instance-id predicate seconds &optional after)
   "Wait until PREDICATE is non-nil, and approve the read tools of INSTANCE-ID.
@@ -1490,6 +1490,71 @@ that frame, as it does for a person, so its size is that of the window."
      (claude-code-ide-live-tests--backend-ready ,backend)
      ,@body))
 
+(defun claude-code-ide-live-tests--hand-over-draft (source-id target-provider draft request-id)
+  "Type DRAFT into SOURCE-ID without Return, and hand it over as a coordinator.
+The handover must stop at the unsent draft (needs-user, the reason
+`unsent-draft', the text DRAFT); the test then carries it to
+TARGET-PROVIDER.  REQUEST-ID names the call.  Return the committed status."
+  (claude-code-ide-live-tests--show source-id)
+  (let ((provider (claude-code-ide-instance-provider (claude-code-ide-instance-by-id source-id))))
+    (cl-flet ((screen-draft () (claude-code-ide-handover--read-draft
+                                provider (claude-code-ide-screen-text (claude-code-ide-live-tests--buffer source-id)))))
+      ;; Type only into a settled, empty input box; then the screen read must find the draft
+      (should (claude-code-ide-live-tests--wait (lambda () (equal (screen-draft) '(:status none)))
+                                                30 "an empty input box"))
+      (claude-code-ide-live-tests--send-key source-id draft)
+      (should (claude-code-ide-live-tests--wait (lambda () (equal (screen-draft) (list :status 'draft :text draft)))
+                                                30 "the draft in the screen read"))))
+  (let* ((claude-code-ide-handover-unsent-draft 'ask)
+         (result (claude-code-ide-handover-session source-id target-provider :request-id request-id))
+         (id (plist-get result :handover-id))
+         (stops '(committed cancelled failed needs-user))
+         (status (claude-code-ide-live-tests--wait-handover id stops claude-code-ide-live-tests--handover-limit)))
+    (should (eq (plist-get result :status) 'running))
+    (claude-code-ide-live-tests--log "handover of %s with a draft: %S" source-id
+                                     (claude-code-ide-live-tests--brief-status status))
+    (should (eq (plist-get status :status) 'needs-user))
+    (should (eq (plist-get status :reason) 'unsent-draft))
+    (should (equal (plist-get status :draft) draft))
+    (claude-code-ide-handover-resolve id 'carry)
+    (let ((status (claude-code-ide-live-tests--wait-handover id stops claude-code-ide-live-tests--handover-limit)))
+      (should (eq (plist-get status :status) 'committed))
+      status)))
+
+(defun claude-code-ide-live-tests--handover-draft (backend)
+  "CC -> Codex -> CC in BACKEND, each time with an unsent draft in the source.
+The screen read finds each draft, and the document carries it."
+  (claude-code-ide-live-tests--with-backend backend
+    (let* ((dir (claude-code-ide-live-tests--trusted-project "projA"))
+           (claude-code-ide-handover-session-server nil)
+           (claude-code-ide-live-tests--assume-hook-trust t)
+           (draft-1 (format "cci-test-D1 %s note: reply with the word noted only" backend))
+           (draft-2 (format "cci-test-D2 %s note: reply with the word noted only" backend))
+           (leg-1 (claude-code-ide-live-tests--launch
+                   dir 'claude "cci-test-D0: reply with the word done only.")))
+      (should (claude-code-ide-live-tests--approve-while
+               leg-1 (lambda () (claude-code-ide-live-tests--event leg-1 'turn-end))
+               claude-code-ide-live-tests--turn-limit))
+      (let* ((status-2 (claude-code-ide-live-tests--hand-over-draft
+                        leg-1 'codex draft-1 (claude-code-ide-live-tests--request-id "cci-test-D1-to-codex")))
+             (leg-2 (claude-code-ide-live-tests--target-ready status-2)))
+        (should (string-search draft-1 (claude-code-ide-live-tests--file-text (plist-get status-2 :document))))
+        (let ((status-3 (claude-code-ide-live-tests--hand-over-draft
+                         leg-2 'claude draft-2 (claude-code-ide-live-tests--request-id "cci-test-D2-to-claude"))))
+          (should (string-search draft-2 (claude-code-ide-live-tests--file-text (plist-get status-3 :document))))
+          (claude-code-ide-live-tests--target-ready status-3)))
+      (claude-code-ide-live-tests--stop-all))))
+
+(ert-deftest claude-code-ide-live-test-handover-draft-eat ()
+  "CC -> Codex -> CC in eat, each with an unsent draft that the handover carries."
+  :tags '(:live)
+  (claude-code-ide-live-tests--live (claude-code-ide-live-tests--handover-draft 'eat)))
+
+(ert-deftest claude-code-ide-live-test-handover-draft-vterm ()
+  "CC -> Codex -> CC in vterm, each with an unsent draft that the handover carries."
+  :tags '(:live)
+  (claude-code-ide-live-tests--live (claude-code-ide-live-tests--handover-draft 'vterm)))
+
 (defun claude-code-ide-live-tests--show (instance-id)
   "Show the terminal of INSTANCE-ID in a window of a real frame, when there is one."
   (when-let* ((frame (cl-find-if (lambda (frame) (memq (framep frame) '(ns x w32 pgtk)))
@@ -1533,7 +1598,7 @@ The choice is `claude-code-ide-live-tests--show-terminals'."
   "Return the screen text of INSTANCE-ID, with runs of blanks as one space."
   (string-trim
    (replace-regexp-in-string
-    "[ \t]+" " " (claude-code-ide-codex--screen-text (claude-code-ide-live-tests--buffer instance-id)))))
+    "[ \t]+" " " (claude-code-ide-screen-text (claude-code-ide-live-tests--buffer instance-id)))))
 
 (defun claude-code-ide-live-tests--dialog-prompt (marker)
   "Return the prompt with MARKER that a dialog test submits."
@@ -1964,7 +2029,7 @@ projects, and the Codex sessions folder.  A link counts by its target."
 
 (ert-deftest claude-code-ide-live-tests-test-approval-on-screen ()
   "Only an approval dialog on the current screen counts, not one in the scrollback."
-  (let ((claude-code-ide-codex--screen-lines 10))
+  (let ((claude-code-ide-screen--fallback-lines 10))
     (with-temp-buffer
       (insert " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n")
       (dotimes (i 30) (insert (format "output line %d\n" i)))
