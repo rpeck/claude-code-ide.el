@@ -5287,6 +5287,18 @@ The footer row under the composer shows the model and the folder.")
   "The layout of a captured idle Codex 0.177.4 screen, with %s for the composer.
 The composer is between two rules, and the footer has two rows.")
 
+(defconst claude-code-ide-handover-tests--real-codex-177-wide-screen
+  (let ((rule (make-string 100 ?─)))
+    (concat "\n\n› The handover is complete. Go on now with the task that your state"
+            " summary describes, from its\n  next step. Do not wait for another prompt.\n\n\n"
+            "• noted\n\n  Worked for 1s • 1:45 PM\n \n"
+            rule "\n› cci-test-D2 vterm note: reply with the word noted only\n" rule "\n"
+            "  GPT-6.1 Terra low · ~/Source/worktrees/claude-code-ide/refactor/"
+            "shared-terminal-readers/tmp/live/…\n"
+            (make-string 74 ?\s) "⚠ 5 warnings · f2 to view\n"))
+  "A captured Codex 0.177.4 screen with a draft, 100 columns wide.
+Its hint row differs from the one of a narrow screen.")
+
 (defconst claude-code-ide-handover-tests--multi-word-screens
   '(("  cci-test earlier output\n›\n  Keep latency low · avoid retries\n"
      "Keep latency low · avoid retries")
@@ -5313,6 +5325,11 @@ that last row, so it is the user's text.")
                   'codex (format claude-code-ide-handover-tests--real-codex-177-screen
                                  "› cci-test draft text\n  cci-test wrapped row\n"))
                  '(:status draft :text "cci-test draft text cci-test wrapped row")))
+  ;; The hint row under the footer depends on the width: any rows under
+  ;; the rule are the footer
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex claude-code-ide-handover-tests--real-codex-177-wide-screen)
+                 '(:status draft :text "cci-test-D2 vterm note: reply with the word noted only")))
   ;; Draft rows that look like the footer rows stay in the draft
   (dolist (rows '(("← for agents                 ⚠ 5 · f2")
                   ("GPT-6.1 Terra low · ~/Source/worktree…" "← for agents")))
@@ -5348,6 +5365,11 @@ It still turns a reader result that drops a draft row into unsure."
   ;; footer row right under it
   (cl-letf (((symbol-function 'claude-code-ide-handover--read-codex-draft)
              (lambda (_lines) '(:status none))))
+    (let ((result (claude-code-ide-handover--read-draft
+                   'codex claude-code-ide-handover-tests--real-codex-177-wide-screen)))
+      (should (eq (plist-get result :status) 'unsure))
+      (should (claude-code-ide-handover-tests--keeps-rows-p
+               result '("cci-test-D2 vterm note: reply with the word noted only"))))
     (dolist (case (cons (list (concat "› cci-test one\n" (make-string 40 ?─)
                                       "\n  cci-test two\n  Keep latency low · avoid retries\n")
                               "cci-test one" "cci-test two" "Keep latency low · avoid retries")

@@ -1608,7 +1608,7 @@ as :raw; a dialog seen together with an input box is such a case."
 
 (defconst claude-code-ide-handover--codex-footer-hints
   '("\\`\\? for shortcuts\\'" "\\`esc to interrupt\\'" "\\`[0-9]+% context left\\'"
-    "\\`⏎ send\\(?: +[^ ].*\\)?\\'" "\\`← for agents\\(?: +[^ ].*\\)?\\'")
+    "\\`⏎ send\\(?: +[^ ].*\\)?\\'")
   "Regexps of whole hint rows of the Codex footer.
 A hint row counts as a part of the footer only on the row next to a
 footer row of `claude-code-ide-handover-codex-footer-regexps'.  Alone,
@@ -1637,34 +1637,36 @@ after the › row: alone, a row of this form can be the user's text.")
 
 (defun claude-code-ide-handover--codex-footer-size (lines start last)
   "Return how many rows at the end of the Codex screen LINES are the footer.
-START is the last › row and LAST the last row with text.  The footer is
-a row of `claude-code-ide-handover-codex-footer-regexps' at the end,
-with a hint row (`claude-code-ide-handover--codex-footer-hints') next to
-it, and the rule row (`claude-code-ide-handover--codex-rule') right
-above them when there is one: 0 to 3.  Right under that rule, a row of
-`claude-code-ide-handover--codex-ruled-footer' is a footer row too."
-  (let* ((footer-p (lambda (index)
-                     (or (claude-code-ide-handover--whole-row-p
-                          claude-code-ide-handover-codex-footer-regexps (nth index lines))
-                         (and (< start (1- index))
-                              (string-match-p claude-code-ide-handover--codex-rule
-                                              (nth (1- index) lines))
-                              (claude-code-ide-handover--whole-row-p
-                               (list claude-code-ide-handover--codex-ruled-footer)
-                               (nth index lines))))))
-         (hint-p (lambda (index)
-                   (claude-code-ide-handover--whole-row-p
-                    claude-code-ide-handover--codex-footer-hints (nth index lines))))
-         (size (cond
-                ((<= last start) 0)
-                ((funcall footer-p last)
-                 (if (and (< start (1- last)) (funcall hint-p (1- last))) 2 1))
-                ((and (< start (1- last)) (funcall hint-p last) (funcall footer-p (1- last))) 2)
-                (t 0))))
-    (if (and (> size 0) (< start (- last size))
-             (string-match-p claude-code-ide-handover--codex-rule (nth (- last size) lines)))
-        (1+ size)
-      size)))
+START is the last › row and LAST the last row with text.
+- Codex 0.177: the first rule at the left edge after START
+  (`claude-code-ide-handover--codex-rule') with a footer row right
+  under it, of `claude-code-ide-handover--codex-ruled-footer' or of
+  `claude-code-ide-handover-codex-footer-regexps'.  That rule and every
+  row under it are the footer: the draft is above the rule, and the
+  hint rows depend on the width of the screen.
+- Codex 0.164: a row of `claude-code-ide-handover-codex-footer-regexps'
+  at the end, with a hint row (`claude-code-ide-handover--codex-footer-hints')
+  next to it: 1 or 2.
+- Otherwise 0."
+  (let ((footer-p (lambda (index)
+                    (claude-code-ide-handover--whole-row-p
+                     claude-code-ide-handover-codex-footer-regexps (nth index lines))))
+        (hint-p (lambda (index)
+                  (claude-code-ide-handover--whole-row-p
+                   claude-code-ide-handover--codex-footer-hints (nth index lines))))
+        (rule (cl-loop for index from (1+ start) below last
+                       when (string-match-p claude-code-ide-handover--codex-rule (nth index lines))
+                       return index)))
+    (cond
+     ((<= last start) 0)
+     ((and rule (or (funcall footer-p (1+ rule))
+                    (claude-code-ide-handover--whole-row-p
+                     (list claude-code-ide-handover--codex-ruled-footer) (nth (1+ rule) lines))))
+      (- (1+ last) rule))
+     ((funcall footer-p last)
+      (if (and (< start (1- last)) (funcall hint-p (1- last))) 2 1))
+     ((and (< start (1- last)) (funcall hint-p last) (funcall footer-p (1- last))) 2)
+     (t 0))))
 
 (defconst claude-code-ide-handover--codex-popup-label
   "(the completion popup of Codex under the composer:)"
