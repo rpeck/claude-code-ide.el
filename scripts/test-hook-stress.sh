@@ -9,12 +9,14 @@ EMACS=${EMACS:-emacs}
 echo "kernel: $(uname -r)  fs: $(stat -f -c %T "${RUNNER_TEMP:-/tmp}")  sh: $(readlink -f /bin/sh)  coreutils: $(rm --version | head -1)"
 for run in $(seq 40); do
   D="${RUNNER_TEMP:-/tmp}/ev-$run"; mkdir -p "$D"
-  strace -f -qq -e trace=mkdir,mkdirat,rmdir,unlink,unlinkat,rename,renameat,renameat2 -o "$D.st" \
+  strace -f -ff -ttt -qq -s 200 -e trace=mkdir,rmdir,unlink,unlinkat,openat,execve -o "$D.st" \
     sh -c 'i=0; while [ $i -lt 20 ]; do echo "{}" | sh /tmp/hook.sh "$0" n1 Stop & i=$((i+1)); done; wait' "$D"
   n=$(ls "$D" | grep -c '^n1-')
   if [ "$n" != 20 ]; then
     echo "run $run: $n events, seq $(cat "$D/.n1.seq")"
-    grep -E 'n1\.lock' "$D.st" | head -300
+    for f in "$D".st.*; do p=${f##*.}; sed "s/^/$p /" "$f"; done | sort -k2,2n \
+      | grep -E 'n1\.lock|"pid"|execve\("/usr/bin/(rm|mkdir)"|n1\.seq' | grep -v 'O_RDONLY|O_CLOEXEC' \
+      | sed -E 's#/home/runner/work/_temp/ev-[0-9]+/##g; s/, \[[^]]*\], 0x[0-9a-f]+ \/\* [0-9]+ vars \*\///' | head -500
     exit 1
   fi
 done
