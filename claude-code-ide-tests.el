@@ -38,6 +38,7 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'eieio)
 
 ;;; Mock Implementations
 
@@ -2543,8 +2544,11 @@ control buffer name plays no role (ediff derives
   "Storage for the last response status.")
 
 ;; Mock the web-server functions
-(cl-defstruct claude-code-ide-mcp-server-tests--mock-request
-  process headers body)
+(defclass claude-code-ide-mcp-server-tests--mock-request ()
+  ((process :initarg :process :initform nil)
+   (headers :initarg :headers :initform nil)
+   (body :initarg :body :initform nil))
+  "An EIEIO stand-in for a web-server request; Emacs 28 `with-slots' takes no struct.")
 
 (cl-defstruct claude-code-ide-mcp-server-tests--mock-process)
 
@@ -2698,11 +2702,11 @@ The test mocks every web-server function that it calls, so it runs
 with and without the real web-server package."
   (require 'claude-code-ide-mcp-http-server)
   (let ((mock-process (make-claude-code-ide-mcp-server-tests--mock-process))
-        (mock-request (make-claude-code-ide-mcp-server-tests--mock-request))
+        (mock-request (claude-code-ide-mcp-server-tests--mock-request))
         (claude-code-ide-mcp-server-tests--last-response nil)
         (claude-code-ide-mcp-server-tests--last-response-status nil))
     ;; Set the process in the request
-    (setf (claude-code-ide-mcp-server-tests--mock-request-process mock-request) mock-process)
+    (setf (slot-value mock-request 'process) mock-process)
     ;; Mock the ws-* functions
     (cl-letf (((symbol-function 'ws-response-header)
                #'claude-code-ide-mcp-server-tests--mock-ws-response-header)
@@ -2943,65 +2947,65 @@ RESULT is the list `claude-code-ide-mcp-imenu-list-symbols' returns."
   "Test that symbols at every nesting level are listed in index order."
   (require 'claude-code-ide-emacs-tools)
   (claude-code-ide-tests--with-imenu-buffer
-   (should (equal (lines `(("a" . ,(at 1))
-                           ("L1"
-                            ("b" . ,(at 2))
-                            ("L2"
-                             ("c" . ,(at 3))
-                             ("L3" ("d" . ,(at 4)))
-                             ("e" . ,(at 5)))
-                            ("f" . ,(at 6)))
-                           ("g" . ,(at 7))))
-                  '("f:1: a"
-                    "f:2: [L1] b"
-                    "f:3: [L1 > L2] c"
-                    "f:4: [L1 > L2 > L3] d"
-                    "f:5: [L1 > L2] e"
-                    "f:6: [L1] f"
-                    "f:7: g")))))
+    (should (equal (lines `(("a" . ,(at 1))
+                            ("L1"
+                             ("b" . ,(at 2))
+                             ("L2"
+                              ("c" . ,(at 3))
+                              ("L3" ("d" . ,(at 4)))
+                              ("e" . ,(at 5)))
+                             ("f" . ,(at 6)))
+                            ("g" . ,(at 7))))
+                   '("f:1: a"
+                     "f:2: [L1] b"
+                     "f:3: [L1 > L2] c"
+                     "f:4: [L1 > L2 > L3] d"
+                     "f:5: [L1 > L2] e"
+                     "f:6: [L1] f"
+                     "f:7: g")))))
 
 (ert-deftest claude-code-ide-emacs-tools-test-imenu-entries-star-names ()
   "Test that names starting with an asterisk are listed at every level."
   (require 'claude-code-ide-emacs-tools)
   (claude-code-ide-tests--with-imenu-buffer
-   (should (equal (lines `(("*top*" . ,(at 1))
-                           ("Variables" ("*earmuffs*" . ,(at 2)))
-                           ("*Menu*" ("x" . ,(at 3)))))
-                  '("f:1: *top*"
-                    "f:2: [Variables] *earmuffs*"
-                    "f:3: [*Menu*] x")))))
+    (should (equal (lines `(("*top*" . ,(at 1))
+                            ("Variables" ("*earmuffs*" . ,(at 2)))
+                            ("*Menu*" ("x" . ,(at 3)))))
+                   '("f:1: *top*"
+                     "f:2: [Variables] *earmuffs*"
+                     "f:3: [*Menu*] x")))))
 
 (ert-deftest claude-code-ide-emacs-tools-test-imenu-entries-blank-name ()
   "Test that a blank-named symbol is listed as its enclosing menu."
   (require 'claude-code-ide-emacs-tools)
   (claude-code-ide-tests--with-imenu-buffer
-   (should (equal (lines `((" " . ,(at 1))
-                           ("Class"
-                            ("Widget"
-                             (" " . ,(at 4))
-                             ("size" . ,(at 7))))))
-                  '("f:4: [Class] Widget"
-                    "f:7: [Class > Widget] size")))))
+    (should (equal (lines `((" " . ,(at 1))
+                            ("Class"
+                             ("Widget"
+                              (" " . ,(at 4))
+                              ("size" . ,(at 7))))))
+                   '("f:4: [Class] Widget"
+                     "f:7: [Class > Widget] size")))))
 
 (ert-deftest claude-code-ide-emacs-tools-test-imenu-entries-position-kinds ()
   "Test the forms of imenu item that count as a symbol."
   (require 'claude-code-ide-emacs-tools)
   (claude-code-ide-tests--with-imenu-buffer
-   (let ((index `(("integer" . ,(at 1))
-                  ("marker" . ,(copy-marker (at 2)))
-                  ("overlay" . ,(make-overlay (at 3) (at 4)))
-                  ("special" ,(at 5) ignore 1)
-                  (,(propertize "propertized" 'face 'bold) . ,(at 6))
-                  ("end" . ,(point-max)))))
-     (should (equal (lines index)
-                    '("f:1: integer"
-                      "f:2: marker"
-                      "f:3: overlay"
-                      "f:5: special"
-                      "f:6: propertized"
-                      "f:13: end")))
-     (dolist (entry (claude-code-ide-mcp-imenu--entries index))
-       (should-not (text-properties-at 0 (nth 1 entry)))))))
+    (let ((index `(("integer" . ,(at 1))
+                   ("marker" . ,(copy-marker (at 2)))
+                   ("overlay" . ,(make-overlay (at 3) (at 4)))
+                   ("special" ,(at 5) ignore 1)
+                   (,(propertize "propertized" 'face 'bold) . ,(at 6))
+                   ("end" . ,(point-max)))))
+      (should (equal (lines index)
+                     '("f:1: integer"
+                       "f:2: marker"
+                       "f:3: overlay"
+                       "f:5: special"
+                       "f:6: propertized"
+                       "f:13: end")))
+      (dolist (entry (claude-code-ide-mcp-imenu--entries index))
+        (should-not (text-properties-at 0 (nth 1 entry)))))))
 
 (ert-deftest claude-code-ide-emacs-tools-test-imenu-entries-ignored-items ()
   "Test that items which are not symbols of this buffer are left out."
@@ -3009,29 +3013,29 @@ RESULT is the list `claude-code-ide-mcp-imenu-list-symbols' returns."
   (let ((other (generate-new-buffer " *imenu-other*")))
     (unwind-protect
         (claude-code-ide-tests--with-imenu-buffer
-         (should (equal (lines `(("*Rescan*" . -99)
-                                 ("zero" . 0)
-                                 ("beyond" . ,(+ 2 (buffer-size)))
-                                 ("detached" . ,(make-marker))
-                                 ("foreign" . ,(with-current-buffer other
-                                                 (insert "x\n")
-                                                 (point-min-marker)))
-                                 ("Empty")
-                                 nil
-                                 "header"
-                                 ("Menu" "header" nil ("kept" . ,(at 3)))))
-                        '("f:3: [Menu] kept"))))
+          (should (equal (lines `(("*Rescan*" . -99)
+                                  ("zero" . 0)
+                                  ("beyond" . ,(+ 2 (buffer-size)))
+                                  ("detached" . ,(make-marker))
+                                  ("foreign" . ,(with-current-buffer other
+                                                  (insert "x\n")
+                                                  (point-min-marker)))
+                                  ("Empty")
+                                  nil
+                                  "header"
+                                  ("Menu" "header" nil ("kept" . ,(at 3)))))
+                         '("f:3: [Menu] kept"))))
       (kill-buffer other))))
 
 (ert-deftest claude-code-ide-emacs-tools-test-imenu-entries-narrowed ()
   "Test that line numbers count from the start of a narrowed buffer."
   (require 'claude-code-ide-emacs-tools)
   (claude-code-ide-tests--with-imenu-buffer
-   (narrow-to-region (at 5) (at 8))
-   (should (equal (lines `(("inside" . ,(at 6))
-                           ("outside" . ,(at 10))))
-                  '("f:6: inside"
-                    "f:10: outside")))))
+    (narrow-to-region (at 5) (at 8))
+    (should (equal (lines `(("inside" . ,(at 6))
+                            ("outside" . ,(at 10))))
+                   '("f:6: inside"
+                     "f:10: outside")))))
 
 (ert-deftest claude-code-ide-emacs-tools-test-imenu-create-index ()
   "Test that the index covers the whole buffer and keeps its state."
@@ -4800,101 +4804,101 @@ defined in this file and the macro compiled into the package's files."
 (ert-deftest claude-code-ide-test-lockfile-auth-token ()
   "The lockfile carries the token in a fresh file private to its owner."
   (claude-code-ide-tests--with-temp-lockfile-dir
-   (let ((posix (not (eq system-type 'windows-nt)))
-         (dir (claude-code-ide-mcp--lockfile-directory))
-         (path (claude-code-ide-mcp--lockfile-path 12345)))
-     (claude-code-ide-mcp--create-lockfile 12345 "/tmp/claude-auth/" "secret")
-     (should (equal (alist-get 'authToken (json-read-file path)) "secret"))
-     (should (equal (alist-get 'ideName (json-read-file path)) "Emacs"))
-     (when posix
-       (should (= (file-modes path) #o600))
-       (should (= (file-modes dir) #o700)))
-     ;; Creating it again replaces the file
-     (claude-code-ide-mcp--create-lockfile 12345 "/tmp/claude-auth/" "other")
-     (should (equal (alist-get 'authToken (json-read-file path)) "other"))
-     ;; A leftover lockfile is replaced, not written through: one with
-     ;; looser modes ends up private, and the target of a leftover
-     ;; symbolic link is left alone
-     (let ((loose (claude-code-ide-mcp--lockfile-path 12346)))
-       (with-temp-file loose (insert "{}"))
-       (set-file-modes loose #o644)
-       (claude-code-ide-mcp--create-lockfile 12346 "/tmp/claude-auth/" "secret")
-       (should (equal (alist-get 'authToken (json-read-file loose)) "secret"))
-       (when posix
-         (should (= (file-modes loose) #o600))))
-     (when posix
-       (let ((link (claude-code-ide-mcp--lockfile-path 12347))
-             (target (expand-file-name "elsewhere" dir)))
-         (with-temp-file target (insert "untouched"))
-         (make-symbolic-link target link)
-         (claude-code-ide-mcp--create-lockfile 12347 "/tmp/claude-auth/" "secret")
-         (should-not (file-symlink-p link))
-         (should (equal (alist-get 'authToken (json-read-file link)) "secret"))
-         (should (equal (with-temp-buffer
-                          (insert-file-contents target)
-                          (buffer-string))
-                        "untouched"))))
-     ;; Without a token the field is left out
-     (let ((plain (claude-code-ide-mcp--lockfile-path 12348)))
-       (claude-code-ide-mcp--create-lockfile 12348 "/tmp/claude-auth/")
-       (should-not (assq 'authToken (json-read-file plain)))))))
+    (let ((posix (not (eq system-type 'windows-nt)))
+          (dir (claude-code-ide-mcp--lockfile-directory))
+          (path (claude-code-ide-mcp--lockfile-path 12345)))
+      (claude-code-ide-mcp--create-lockfile 12345 "/tmp/claude-auth/" "secret")
+      (should (equal (alist-get 'authToken (json-read-file path)) "secret"))
+      (should (equal (alist-get 'ideName (json-read-file path)) "Emacs"))
+      (when posix
+        (should (= (file-modes path) #o600))
+        (should (= (file-modes dir) #o700)))
+      ;; Creating it again replaces the file
+      (claude-code-ide-mcp--create-lockfile 12345 "/tmp/claude-auth/" "other")
+      (should (equal (alist-get 'authToken (json-read-file path)) "other"))
+      ;; A leftover lockfile is replaced, not written through: one with
+      ;; looser modes ends up private, and the target of a leftover
+      ;; symbolic link is left alone
+      (let ((loose (claude-code-ide-mcp--lockfile-path 12346)))
+        (with-temp-file loose (insert "{}"))
+        (set-file-modes loose #o644)
+        (claude-code-ide-mcp--create-lockfile 12346 "/tmp/claude-auth/" "secret")
+        (should (equal (alist-get 'authToken (json-read-file loose)) "secret"))
+        (when posix
+          (should (= (file-modes loose) #o600))))
+      (when posix
+        (let ((link (claude-code-ide-mcp--lockfile-path 12347))
+              (target (expand-file-name "elsewhere" dir)))
+          (with-temp-file target (insert "untouched"))
+          (make-symbolic-link target link)
+          (claude-code-ide-mcp--create-lockfile 12347 "/tmp/claude-auth/" "secret")
+          (should-not (file-symlink-p link))
+          (should (equal (alist-get 'authToken (json-read-file link)) "secret"))
+          (should (equal (with-temp-buffer
+                           (insert-file-contents target)
+                           (buffer-string))
+                         "untouched"))))
+      ;; Without a token the field is left out
+      (let ((plain (claude-code-ide-mcp--lockfile-path 12348)))
+        (claude-code-ide-mcp--create-lockfile 12348 "/tmp/claude-auth/")
+        (should-not (assq 'authToken (json-read-file plain)))))))
 
 (ert-deftest claude-code-ide-test-lockfile-non-ascii-project ()
   "The lockfile is UTF-8 whatever the default coding system is."
   (claude-code-ide-tests--with-temp-lockfile-dir
-   (let ((coding-system-for-write nil)
-         (project-dir "/tmp/claude-äuth-é/"))
-     ;; A buffer whose own coding system would encode the name differently
-     (with-temp-buffer
-       (setq buffer-file-coding-system 'latin-1)
-       (claude-code-ide-mcp--create-lockfile 12345 project-dir "secret"))
-     (let* ((coding-system-for-read 'utf-8)
-            (content (json-read-file (claude-code-ide-mcp--lockfile-path 12345))))
-       (should (equal (aref (alist-get 'workspaceFolders content) 0)
-                      project-dir))))))
+    (let ((coding-system-for-write nil)
+          (project-dir "/tmp/claude-äuth-é/"))
+      ;; A buffer whose own coding system would encode the name differently
+      (with-temp-buffer
+        (setq buffer-file-coding-system 'latin-1)
+        (claude-code-ide-mcp--create-lockfile 12345 project-dir "secret"))
+      (let* ((coding-system-for-read 'utf-8)
+             (content (json-read-file (claude-code-ide-mcp--lockfile-path 12345))))
+        (should (equal (aref (alist-get 'workspaceFolders content) 0)
+                       project-dir))))))
 
 (ert-deftest claude-code-ide-test-session-auth-token ()
   "A session gets a token, shared with its lockfile, only when required."
   (claude-code-ide-tests--clear-processes)
   (claude-code-ide-tests--with-temp-lockfile-dir
-   (unwind-protect
-       (let* ((with-token (let ((claude-code-ide-mcp-require-auth-token t))
-                            (claude-code-ide-mcp-create-session
-                             "/tmp/claude-auth/" "auth-with")))
-              (without-token (let ((claude-code-ide-mcp-require-auth-token nil))
-                               (claude-code-ide-mcp-create-session
-                                "/tmp/claude-auth/" "auth-without")))
-              (lockfile (lambda (session)
-                          (json-read-file
-                           (claude-code-ide-mcp--lockfile-path
-                            (claude-code-ide-mcp-session-port session))))))
-         (should (string-match-p "\\`[0-9a-f]\\{32\\}\\'"
-                                 (claude-code-ide-mcp-session-auth-token with-token)))
-         (should (equal (alist-get 'authToken (funcall lockfile with-token))
-                        (claude-code-ide-mcp-session-auth-token with-token)))
-         (should-not (claude-code-ide-mcp-session-auth-token without-token))
-         (should-not (assq 'authToken (funcall lockfile without-token))))
-     (claude-code-ide-tests--stop-all-sessions)
-     (claude-code-ide-tests--clear-processes))))
+    (unwind-protect
+        (let* ((with-token (let ((claude-code-ide-mcp-require-auth-token t))
+                             (claude-code-ide-mcp-create-session
+                              "/tmp/claude-auth/" "auth-with")))
+               (without-token (let ((claude-code-ide-mcp-require-auth-token nil))
+                                (claude-code-ide-mcp-create-session
+                                 "/tmp/claude-auth/" "auth-without")))
+               (lockfile (lambda (session)
+                           (json-read-file
+                            (claude-code-ide-mcp--lockfile-path
+                             (claude-code-ide-mcp-session-port session))))))
+          (should (string-match-p "\\`[0-9a-f]\\{32\\}\\'"
+                                  (claude-code-ide-mcp-session-auth-token with-token)))
+          (should (equal (alist-get 'authToken (funcall lockfile with-token))
+                         (claude-code-ide-mcp-session-auth-token with-token)))
+          (should-not (claude-code-ide-mcp-session-auth-token without-token))
+          (should-not (assq 'authToken (funcall lockfile without-token))))
+      (claude-code-ide-tests--stop-all-sessions)
+      (claude-code-ide-tests--clear-processes))))
 
 (ert-deftest claude-code-ide-test-session-auth-token-failure ()
   "A session whose token cannot be generated starts no server at all."
   (claude-code-ide-tests--clear-processes)
   (claude-code-ide-tests--with-temp-lockfile-dir
-   (let ((claude-code-ide-mcp-require-auth-token t)
-         (servers 0))
-     (unwind-protect
-         (cl-letf (((symbol-function 'claude-code-ide-mcp--generate-auth-token)
-                    (lambda () (error "No random data")))
-                   ((symbol-function 'websocket-server)
-                    (lambda (&rest _) (cl-incf servers) (list :mock-server t))))
-           (should-error (claude-code-ide-mcp-create-session
-                          "/tmp/claude-auth/" "auth-fail"))
-           (should (= 0 servers))
-           (should (= 0 (hash-table-count claude-code-ide-mcp--sessions)))
-           (should-not (file-exists-p (claude-code-ide-mcp--lockfile-directory))))
-       (claude-code-ide-tests--stop-all-sessions)
-       (claude-code-ide-tests--clear-processes)))))
+    (let ((claude-code-ide-mcp-require-auth-token t)
+          (servers 0))
+      (unwind-protect
+          (cl-letf (((symbol-function 'claude-code-ide-mcp--generate-auth-token)
+                     (lambda () (error "No random data")))
+                    ((symbol-function 'websocket-server)
+                     (lambda (&rest _) (cl-incf servers) (list :mock-server t))))
+            (should-error (claude-code-ide-mcp-create-session
+                           "/tmp/claude-auth/" "auth-fail"))
+            (should (= 0 servers))
+            (should (= 0 (hash-table-count claude-code-ide-mcp--sessions)))
+            (should-not (file-exists-p (claude-code-ide-mcp--lockfile-directory))))
+        (claude-code-ide-tests--stop-all-sessions)
+        (claude-code-ide-tests--clear-processes)))))
 
 (ert-deftest claude-code-ide-test-server-filter-authentication ()
   "The server filter passes on only authenticated handshakes."
@@ -4998,55 +5002,55 @@ With KEEP, leave the connection open and return (STATUS . PROCESS)."
         (token nil)
         (log nil))
     (claude-code-ide-tests--with-temp-lockfile-dir
-     (unwind-protect
-         (cl-letf (((symbol-function 'message) #'ignore))
-           (setq log
-                 (claude-code-ide-tests--debug-log-of
-                  (lambda ()
-                    (setq session (claude-code-ide-mcp-create-session
-                                   "/tmp/claude-auth/" "auth-1"))
-                    (let* ((port (claude-code-ide-mcp-session-port session))
-                           (auth nil)
-                           (good nil))
-                      (setq token (alist-get 'authToken
-                                             (json-read-file
-                                              (claude-code-ide-mcp--lockfile-path port)))
-                            auth (format "x-claude-code-ide-authorization: %s\r\n" token))
-                      (should (equal token (claude-code-ide-mcp-session-auth-token session)))
-                      (should (string-prefix-p "HTTP/1.1 401"
-                                               (claude-code-ide-tests--raw-handshake port "")))
-                      (should (string-prefix-p "HTTP/1.1 401"
-                                               (claude-code-ide-tests--raw-handshake
-                                                port "x-claude-code-ide-authorization: wrong\r\n")))
-                      (should (string-prefix-p "HTTP/1.1 403"
-                                               (claude-code-ide-tests--raw-handshake
-                                                port (concat auth "Origin: https://example.com\r\n"))))
-                      ;; None of them became the session's client, and
-                      ;; websocket.el keeps no record of them
-                      (should-not (claude-code-ide-mcp-session-client session))
-                      (should-not websocket-server-websockets)
-                      (unwind-protect
-                          (let ((client nil))
-                            (setq good (claude-code-ide-tests--raw-handshake port auth t))
-                            (should (string-prefix-p "HTTP/1.1 101" (car good)))
-                            (setq client (claude-code-ide-mcp-session-client session))
-                            (should client)
-                            (should (equal websocket-server-websockets (list client)))
-                            ;; A refused connection leaves the connected client alone
-                            (should (string-prefix-p "HTTP/1.1 401"
-                                                     (claude-code-ide-tests--raw-handshake port "")))
-                            (should (eq (claude-code-ide-mcp-session-client session) client))
-                            (should (equal websocket-server-websockets (list client))))
-                        (when good
-                          (delete-process (cdr good))))))))
-           ;; The debug log recorded the handshakes without the token
-           (should (string-match-p "Sec-WebSocket-Key" log))
-           (should (string-match-p "<redacted>" log))
-           (should-not (string-match-p (regexp-quote token) log)))
-       (when session
-         (claude-code-ide-mcp--stop-session session))
-       (claude-code-ide-tests--stop-all-sessions)
-       (claude-code-ide-tests--clear-processes)))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'message) #'ignore))
+            (setq log
+                  (claude-code-ide-tests--debug-log-of
+                   (lambda ()
+                     (setq session (claude-code-ide-mcp-create-session
+                                    "/tmp/claude-auth/" "auth-1"))
+                     (let* ((port (claude-code-ide-mcp-session-port session))
+                            (auth nil)
+                            (good nil))
+                       (setq token (alist-get 'authToken
+                                              (json-read-file
+                                               (claude-code-ide-mcp--lockfile-path port)))
+                             auth (format "x-claude-code-ide-authorization: %s\r\n" token))
+                       (should (equal token (claude-code-ide-mcp-session-auth-token session)))
+                       (should (string-prefix-p "HTTP/1.1 401"
+                                                (claude-code-ide-tests--raw-handshake port "")))
+                       (should (string-prefix-p "HTTP/1.1 401"
+                                                (claude-code-ide-tests--raw-handshake
+                                                 port "x-claude-code-ide-authorization: wrong\r\n")))
+                       (should (string-prefix-p "HTTP/1.1 403"
+                                                (claude-code-ide-tests--raw-handshake
+                                                 port (concat auth "Origin: https://example.com\r\n"))))
+                       ;; None of them became the session's client, and
+                       ;; websocket.el keeps no record of them
+                       (should-not (claude-code-ide-mcp-session-client session))
+                       (should-not websocket-server-websockets)
+                       (unwind-protect
+                           (let ((client nil))
+                             (setq good (claude-code-ide-tests--raw-handshake port auth t))
+                             (should (string-prefix-p "HTTP/1.1 101" (car good)))
+                             (setq client (claude-code-ide-mcp-session-client session))
+                             (should client)
+                             (should (equal websocket-server-websockets (list client)))
+                             ;; A refused connection leaves the connected client alone
+                             (should (string-prefix-p "HTTP/1.1 401"
+                                                      (claude-code-ide-tests--raw-handshake port "")))
+                             (should (eq (claude-code-ide-mcp-session-client session) client))
+                             (should (equal websocket-server-websockets (list client))))
+                         (when good
+                           (delete-process (cdr good))))))))
+            ;; The debug log recorded the handshakes without the token
+            (should (string-match-p "Sec-WebSocket-Key" log))
+            (should (string-match-p "<redacted>" log))
+            (should-not (string-match-p (regexp-quote token) log)))
+        (when session
+          (claude-code-ide-mcp--stop-session session))
+        (claude-code-ide-tests--stop-all-sessions)
+        (claude-code-ide-tests--clear-processes)))))
 ;;; LSP readiness tests
 
 (require 'claude-code-ide-emacs-tools)

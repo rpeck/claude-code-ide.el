@@ -17,6 +17,7 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'eieio)
 (require 'subr-x)
 (require 'json)
 (require 'claude-code-ide)
@@ -33,9 +34,15 @@
 
 ;;; Mock requests
 
-(cl-defstruct claude-code-ide-mcp-routing-tests--request
-  "A stand-in for the request object of web-server."
-  process headers body)
+(defclass claude-code-ide-mcp-routing-tests--request ()
+  ((process :initarg :process :initform nil)
+   (headers :initarg :headers :initform nil
+            :reader claude-code-ide-mcp-routing-tests--request-headers)
+   (body :initarg :body :initform nil
+         :reader claude-code-ide-mcp-routing-tests--request-body)
+   (active :initarg :active :initform t))
+  "A stand-in for the request object of web-server, with the active slot of the parser.
+An EIEIO object like the real one: in Emacs 28, `with-slots' takes no struct.")
 
 (defun claude-code-ide-mcp-routing-tests--post (path body &optional headers)
   "Send a POST of BODY to PATH through the HTTP handler, with HEADERS.
@@ -46,7 +53,7 @@ HEADERS has its own :CONTENT-TYPE entry (nil for none).  Return a
 plist with :status, :headers and :body (the parsed JSON reply, or nil
 when no body was sent)."
   (let* ((reply (list :status nil :headers nil :body nil))
-         (request (make-claude-code-ide-mcp-routing-tests--request
+         (request (claude-code-ide-mcp-routing-tests--request
                    :process 'cci-test-process
                    :headers (cons (cons :POST path)
                                   (append headers
@@ -303,6 +310,19 @@ The global random generator is not used."
                                     (error-message-string
                                      (should-error (claude-code-ide-mcp-server--new-secret))))))
         (delete-file short)))))
+
+(ert-deftest claude-code-ide-mcp-routing-test-secret-device-without-partial-read ()
+  "A device that Emacs cannot read in part still gives a secret.
+Emacs 28 refuses a part of a file that is not a regular file, such as
+/dev/urandom; then `head' reads the bytes."
+  (skip-unless (and (file-readable-p "/dev/urandom") (executable-find "head")))
+  (cl-letf (((symbol-function 'insert-file-contents-literally)
+             (lambda (file &rest _) (signal 'file-error (list "Read error" "not a regular file" file)))))
+    (should (string-match-p "\\`[0-9a-f]\\{64\\}\\'" (claude-code-ide-mcp-server--new-secret)))
+    (let ((claude-code-ide-mcp-server--random-device "/nonexistent/cci-test-random"))
+      (should (string-match-p "random bytes from /nonexistent/cci-test-random"
+                              (error-message-string
+                               (should-error (claude-code-ide-mcp-server--new-secret))))))))
 
 ;;; Paths
 
@@ -1112,26 +1132,22 @@ of a coordinator ID never get the header."
 
 ;;; A body that arrives after the headers
 
-(cl-defstruct claude-code-ide-mcp-routing-tests--parsed-request
-  "A stand-in for a web-server request, with the active slot of the parser."
-  process headers body (active t))
-
 (defun claude-code-ide-mcp-routing-tests--initialize-body (id)
   "Return the JSON text of an initialize request with ID."
   (json-encode `((jsonrpc . "2.0") (id . ,id) (method . "initialize")
                  (params . ,(make-hash-table)))))
 
 (defun claude-code-ide-mcp-routing-tests--post-parsed (request)
-  "Run the HTTP handler on REQUEST, a parsed-request stand-in.
+  "Run the HTTP handler on REQUEST, a request stand-in.
 Return a plist: :thrown is the value thrown to `close-connection',
 :status and :body describe the reply (nil when none was sent), and
 :sent lists the strings that the handler sent to the process
 directly, oldest first."
   (let ((reply (list :thrown nil :status nil :body nil :sent nil)))
     (cl-letf (((symbol-function 'ws-headers)
-               #'claude-code-ide-mcp-routing-tests--parsed-request-headers)
+               #'claude-code-ide-mcp-routing-tests--request-headers)
               ((symbol-function 'ws-body)
-               #'claude-code-ide-mcp-routing-tests--parsed-request-body)
+               #'claude-code-ide-mcp-routing-tests--request-body)
               ((symbol-function 'ws-response-header)
                (lambda (_process status &rest _headers)
                  (plist-put reply :status status)))
@@ -1171,7 +1187,7 @@ It answers 400 at once, and no tool runs."
                         :name "cci_test_tool" :description "cci-test" :args nil)))
            (body (json-encode '((jsonrpc . "2.0") (id . 41) (method . "tools/call")
                                 (params . ((name . "cci_test_tool"))))))
-           (request (make-claude-code-ide-mcp-routing-tests--parsed-request
+           (request (claude-code-ide-mcp-routing-tests--request
                      :process 'cci-test-process
                      :headers `((:POST . "/mcp/cci-test-cowork")
                                 (:CONTENT-TYPE . "application/json")
@@ -1191,7 +1207,7 @@ A body with non-ASCII text is complete when it has that many bytes."
                   (json-encode '((jsonrpc . "2.0") (id . 43) (method . "initialize")
                                  (params . ((note . "cci-test \u00e9\u2603")))))
                   'utf-8))
-           (request (make-claude-code-ide-mcp-routing-tests--parsed-request
+           (request (claude-code-ide-mcp-routing-tests--request
                      :process 'cci-test-process
                      :headers `((:POST . "/mcp/cci-test-cowork")
                                 (:CONTENT-TYPE . "application/json")
@@ -1626,7 +1642,7 @@ handler too, and the body is not parsed."
   (claude-code-ide-mcp-routing-tests--with-state
     (claude-code-ide-mcp-server-register-session "cci-test-cowork" cci-test-dir nil)
     (dolist (value '(" 3" "3 " "+3" "3.0"))
-      (let* ((request (make-claude-code-ide-mcp-routing-tests--parsed-request
+      (let* ((request (claude-code-ide-mcp-routing-tests--request
                        :process 'cci-test-process
                        :headers `((:POST . "/mcp/cci-test-cowork")
                                   (:CONTENT-TYPE . "application/json")
@@ -1644,7 +1660,7 @@ request on PROCESS, sends the reply and closes PROCESS."
   (push data claude-code-ide-mcp-routing-tests--passed)
   (let* ((end (string-search "\r\n\r\n" data))
          (parsed (claude-code-ide-mcp-http-server--parse-head (substring data 0 end)))
-         (request (make-claude-code-ide-mcp-routing-tests--parsed-request
+         (request (claude-code-ide-mcp-routing-tests--request
                    :process process
                    :headers (cons (cons :POST (nth 1 parsed)) (nth 2 parsed))
                    :body (substring data (+ end 4))))

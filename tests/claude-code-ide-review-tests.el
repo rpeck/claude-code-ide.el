@@ -352,8 +352,9 @@ when its name has no \"emacs\"; a reused process ID does not count."
             (should (eq (claude-code-ide-review-tests--state "cci-test-other") 'submitted))
             (let ((record (gethash "cci-test-other" claude-code-ide-review--records)))
               (should (eql (claude-code-ide-review--record-emacs-pid record) (emacs-pid)))
-              (should (equal (claude-code-ide-review--record-emacs-start record)
-                             (claude-code-ide-review--emacs-start)))))
+              ;; GNU/Linux gives a start time that varies a little between reads
+              (should (claude-code-ide-review--pid-live-p
+                       (emacs-pid) (claude-code-ide-review--record-emacs-start record)))))
         (when (process-live-p other) (delete-process other))))))
 
 (ert-deftest claude-code-ide-test-review-takeover-claim ()

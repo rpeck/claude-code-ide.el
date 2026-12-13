@@ -910,13 +910,13 @@ processes alone: their result goes to the next instance of the chain."
 The output of the command is dropped: it never goes into a prompt or
 a record."
   (let ((default-directory (file-name-as-directory directory)))
-    (make-process :name (format "cci-review-%s" review-id)
-                  :buffer nil
-                  :command command
-                  :connection-type 'pipe
-                  :noquery t
-                  :filter #'ignore
-                  :sentinel #'ignore)))
+    (claude-code-ide-make-process :name (format "cci-review-%s" review-id)
+                                  :buffer nil
+                                  :command command
+                                  :connection-type 'pipe
+                                  :noquery t
+                                  :filter #'ignore
+                                  :sentinel #'ignore)))
 
 (cl-defun claude-code-ide-review-track (owner &key process command result-file label review-id directory)
   "Track an external review whose result belongs to the instance OWNER.

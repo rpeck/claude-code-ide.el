@@ -305,7 +305,7 @@ is on, because otherwise its file is not kept up to date."
               (claude-code-ide-instances)))
 
 (cl-defun claude-code-ide-control-resume (instance-id &key prompt directory native-id provider
-                                                     interactive name)
+                                                      interactive name)
   "Start the instance INSTANCE-ID again and resume its conversation.
 The session registry gives the directory, the provider and the native
 ID of the instance.  Without a registry entry, DIRECTORY, NATIVE-ID

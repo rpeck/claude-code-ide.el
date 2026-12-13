@@ -343,7 +343,7 @@ when the value cannot be read within
                 (let ((default-directory (file-name-as-directory directory))
                       (process-environment (claude-code-ide-codex--process-environment)))
                   (setq process
-                        (make-process
+                        (claude-code-ide-make-process
                          :name "cci-codex-config-read"
                          :command (append (list claude-code-ide-codex-cli-path)
                                           overrides (list "app-server"))
@@ -1126,14 +1126,14 @@ native ID: a new conversation gets it only at its first prompt."
                         (process-environment (claude-code-ide-codex--process-environment)))
                     ;; One word for each option value, so that a text that
                     ;; starts with "-" is not read as an option
-                    (make-process :name "cci-codex-queue"
-                                  :buffer buffer
-                                  :command (list claude-code-ide-codex-cli-path "queue"
-                                                 (concat "--thread=" thread)
-                                                 (concat "--message=" text))
-                                  :connection-type 'pipe
-                                  :noquery t
-                                  :sentinel #'ignore))
+                    (claude-code-ide-make-process :name "cci-codex-queue"
+                                                  :buffer buffer
+                                                  :command (list claude-code-ide-codex-cli-path "queue"
+                                                                 (concat "--thread=" thread)
+                                                                 (concat "--message=" text))
+                                                  :connection-type 'pipe
+                                                  :noquery t
+                                                  :sentinel #'ignore))
                 (error
                  (kill-buffer buffer)
                  (message "codex queue could not start: %s" (error-message-string err))

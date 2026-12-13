@@ -228,7 +228,8 @@ The wait ends after `claude-code-ide-tests--wait-limit' seconds."
                       (string 0 8 12 27 31 127) "tab\there é ✓"))
     (let ((toml (claude-code-ide-codex--toml-string text)))
       (should-not (string-match-p "[\n\r\t]" toml))
-      (should (equal (json-parse-string toml) text)))))
+      ;; json.el, because the native parser of Emacs 28 refuses a NUL character
+      (should (equal (json-read-from-string toml) text)))))
 
 (ert-deftest claude-code-ide-test-codex-developer-instructions ()
   "The instructions are the Emacs prompt of CC, then the user's prompt."
