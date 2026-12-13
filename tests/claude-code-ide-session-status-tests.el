@@ -792,8 +792,8 @@ shows why the script dropped an event."
             (with-temp-buffer
               (list (call-process
                      "sh" nil t nil "-c"
-                     (format "i=0; while [ $i -lt 20 ]; do echo '{\"n\":1}' | sh %s %s n1 Stop & i=$((i+1)); done; wait"
-                             (shell-quote-argument script) (shell-quote-argument dir)))
+                     (format "D=%s; mkdir -p \"$D\"; i=0; while [ $i -lt 20 ]; do { : > \"$D/zs-$i\"; echo '{\"n\":1}' | sh %s \"$D\" n1 Stop; echo $? > \"$D/ze-$i\"; } & i=$((i+1)); done; wait"
+                             (shell-quote-argument dir) (shell-quote-argument script)))
                     (buffer-string))))
            (files (directory-files dir nil "\\`n1-[0-9]+-Stop\\.json\\'")))
       (should (equal output '(0 "")))
@@ -1745,8 +1745,8 @@ gives up at its limit."
             (with-temp-buffer
               (should (zerop (call-process
                               shell nil t nil "-c"
-                              (format "i=0; while [ $i -lt 5 ]; do echo '{}' | %s %s %s n7 Stop & i=$((i+1)); done; wait"
-                                      shell (shell-quote-argument script) (shell-quote-argument dir))))))
+                              (format "D=%s; i=0; while [ $i -lt 5 ]; do { : > \"$D/zs-$i\"; echo '{}' | %s %s \"$D\" n7 Stop; echo $? > \"$D/ze-$i\"; } & i=$((i+1)); done; wait"
+                                      (shell-quote-argument dir) shell (shell-quote-argument script))))))
             (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")
               (should (equal (list (mapcar (lambda (file) (string-to-number (substring file 3 11)))
                                            (directory-files dir nil "\\`n7-[0-9]+-Stop\\.json\\'"))

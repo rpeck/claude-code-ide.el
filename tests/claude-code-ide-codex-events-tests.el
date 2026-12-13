@@ -2190,7 +2190,7 @@ Real time with a generous bound: the script is a shell process."
         (with-temp-buffer
           (should (zerop (call-process
                           "/bin/sh" nil t nil "-c"
-                          (format "i=0; while [ $i -lt 20 ]; do echo '{}' | /bin/sh %s Stop & i=$((i+1)); done; wait"
+                          (format "D=$CCI_EVENTS_DIR; i=0; while [ $i -lt 20 ]; do { : > \"$D/zs-$i\"; echo '{}' | /bin/sh %s Stop; echo $? > \"$D/ze-$i\"; } & i=$((i+1)); done; wait"
                                   (shell-quote-argument script)))))
           (should (equal (buffer-string) ""))))
       (ert-info ((claude-code-ide-tests--hook-dir-state dir) :prefix "Events folder: ")

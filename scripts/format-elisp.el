@@ -128,6 +128,8 @@ still formatted.  A file that is not a regular readable file (such as
 a lock file) is skipped, and is no failure."
   ;; A transient whose dependencies are missing signals an error
   (ignore-errors (require 'transient nil t))
+  ;; The tests use the macros of ert; not every Emacs autoloads their indent rules
+  (require 'ert)
   (format-elisp-set-rules
    (let ((tests (expand-file-name "tests" default-directory)))
      (delete-dups (append (directory-files default-directory t "\\.el\\'")
