@@ -5275,6 +5275,57 @@ The footer row under the composer shows the model and the folder.")
                                  "› cci-test first paragraph\n  wrapped\n\n  cci-test second paragraph\n"))
                  '(:status draft :text "cci-test first paragraph wrapped\n\ncci-test second paragraph"))))
 
+(defconst claude-code-ide-handover-tests--real-codex-177-screen
+  (let ((rule (make-string 40 ?─)))
+    (concat "\n• ready\n\n  Worked for 10s • 1:04 PM\n\n\n"
+            "› The handover is complete. Go on now\n  with the task that your state summary\n"
+            "  describes, from its next step. Do not\n  wait for another prompt.\n\n\n"
+            "• noted\n\n  Worked for 1s • 1:04 PM\n \n"
+            rule "\n%s" rule "\n"
+            "  GPT-6.1 Terra low · ~/Source/worktree…\n"
+            "  ← for agents                 ⚠ 5 · f2\n"))
+  "The layout of a captured idle Codex 0.177.4 screen, with %s for the composer.
+The composer is between two rules, and the footer has two rows.")
+
+(ert-deftest claude-code-ide-test-handover-read-draft-codex-177-layout ()
+  "The reader finds the composer of Codex 0.177 between its rules, above its footer."
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                 "› Ask Codex to do anything\n"))
+                 '(:status none)))
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                 "› cci-test draft text\n"))
+                 '(:status draft :text "cci-test draft text")))
+  (should (equal (claude-code-ide-handover--read-draft
+                  'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                 "› cci-test draft text\n  cci-test wrapped row\n"))
+                 '(:status draft :text "cci-test draft text cci-test wrapped row")))
+  ;; Draft rows that look like the footer rows stay in the draft
+  (dolist (rows '(("← for agents                 ⚠ 5 · f2")
+                  ("GPT-6.1 Terra low · ~/Source/worktree…" "← for agents")))
+    (let ((result (claude-code-ide-handover--read-draft
+                   'codex (format claude-code-ide-handover-tests--real-codex-177-screen
+                                  (concat "› cci-test draft text\n"
+                                          (mapconcat (lambda (row) (concat "  " row "\n")) rows ""))))))
+      (should (memq (plist-get result :status) '(draft unsure)))
+      (should (claude-code-ide-handover-tests--keeps-rows-p
+               result (cons "cci-test draft text" rows))))))
+
+(ert-deftest claude-code-ide-test-handover-read-draft-codex-177-guard ()
+  "The guard reads the 0.177 footer on its own: under a rule, a footer row.
+It still turns a reader result that drops a draft row into unsure."
+  (let ((screen (format claude-code-ide-handover-tests--real-codex-177-screen
+                        "› cci-test first\n  cci-test second\n")))
+    (dolist (bug '((:status none) (:status draft :text "cci-test first")))
+      (cl-letf (((symbol-function 'claude-code-ide-handover--read-codex-draft) (lambda (_lines) bug)))
+        (let ((result (claude-code-ide-handover--read-draft 'codex screen)))
+          (should (equal (list bug (plist-get result :status)) (list bug 'unsure)))
+          (should (claude-code-ide-handover-tests--keeps-rows-p
+                   result '("cci-test first" "cci-test second")))
+          (should (string-match-p "(the footer of Codex:)\n─+\nGPT-6.1 Terra low"
+                                  (plist-get result :raw))))))))
+
 (ert-deftest claude-code-ide-test-handover-read-draft-codex-no-footer ()
   "A Codex row counts as the footer only when it has the form of a footer.
 Without that evidence the read is unsure, and the whole region, its
