@@ -1543,7 +1543,9 @@ Only at the time limit does the slot go, also when that never happens."
       (claude-code-ide-session-status--links-update (list dir) (+ now 61))
       (should-not claude-code-ide-session-status--links-process)
       (claude-code-ide-session-status--links-update (list dir) (+ now 62))
-      (should (process-live-p claude-code-ide-session-status--links-process))))
+      ;; A new lookup started; it can already have ended on a fast machine
+      (should (processp claude-code-ide-session-status--links-process))
+      (should-not (eq claude-code-ide-session-status--links-process ended))))
   ;; A stop whose sentinel starts the next stage stops that one too
   (claude-code-ide-tests--with-links nil
     (let* ((first (make-process :name "cci-test-first" :command '("sleep" "30") :noquery t
